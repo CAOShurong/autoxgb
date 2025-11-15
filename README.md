@@ -26,14 +26,76 @@ AutoXGBoost is an LLM-assisted AutoML engine built around XGBoost for structured
 Detailed design documents live under [`docs/`](docs/).
 
 ## Getting Started
-Development of the core package is underway with a focus on a single-command workflow that wraps data prep, training, evaluation, and reporting. The initial milestone targets:
 
-1. Establishing the `autoxgb-core` Python package with modular data prep, training, and evaluation components.
-2. Adding CLI and notebook interfaces for end-to-end experimentation.
-3. Wiring a minimal LLM helper to summarize SHAP explanations.
-4. Introducing basic time-series handling (time-aware splits, lag feature heuristics) ahead of advanced streaming support.
+### Installation
 
-A full installation guide and API reference will follow once the MVP solidifies.
+AutoXGBoost is built with [Poetry](https://python-poetry.org/) for dependency management.
+
+**From source (recommended during development):**
+```bash
+# Clone the repository
+git clone https://github.com/dipankar/autoxgb.git
+cd autoxgb
+
+# Install dependencies with Poetry
+poetry install
+
+# Activate the virtual environment
+poetry shell
+
+# Verify installation
+autoxgb --version
+```
+
+**With optional connectors:**
+```bash
+poetry install --extras connectors
+```
+
+### Quick Start
+
+**Python API:**
+```python
+from autoxgb import AutoXGBTrainer
+import pandas as pd
+
+# Load your data
+df = pd.read_csv("data.csv")
+X = df.drop("target", axis=1)
+y = df["target"]
+
+# Train with automated preprocessing and optimization
+trainer = AutoXGBTrainer(task="classification", n_trials=50)
+trainer.fit(X, y)
+
+# Make predictions
+predictions = trainer.predict(X_test)
+
+# Save the model
+trainer.save("model.pkl")
+```
+
+**Command Line:**
+```bash
+autoxgb train data.csv target_column \
+  --task classification \
+  --n-trials 100 \
+  --output ./models
+```
+
+### Current Status (Stage 1 - In Development)
+
+Stage 1 focuses on establishing the core engine with:
+
+1. ✅ Python package structure with modular components
+2. ✅ CLI interface with Typer and Rich
+3. ✅ Test infrastructure with pytest
+4. ⏳ Automated preprocessing implementation
+5. ⏳ Optuna-based hyperparameter optimization
+6. ⏳ SHAP explainability integration
+7. ⏳ Time-series validation support
+
+See [examples/](examples/) for usage patterns and [tests/](tests/) for development guidelines.
 
 ## Single-Command Workflow (Planned)
 ```
@@ -79,18 +141,32 @@ Notebook and API wrappers will expose the same orchestration contract so teams c
 
 ## Repository Structure
 ```
-README.md
-docs/
-  architecture.md
-  cli-reference.md
-  compliance-risk.md
-  data-governance.md
-  roadmap.md
-  go-to-market.md
-  market-analysis.md
-  technical-decisions.md
-  use-cases.md
-  time-series-validation.md
+autoxgb/
+├── src/autoxgb/           # Main package
+│   ├── preprocessing/     # Data preprocessing and validation
+│   ├── training/          # Model training and optimization
+│   ├── explainability/    # SHAP analysis
+│   ├── validation/        # Model evaluation
+│   ├── cli/              # Command-line interface
+│   └── utils/            # Utilities and configuration
+├── tests/                # Test suite
+│   ├── unit/             # Unit tests
+│   └── integration/      # Integration tests
+├── examples/             # Usage examples
+├── docs/                 # Documentation
+│   ├── architecture.md
+│   ├── cli-reference.md
+│   ├── compliance-risk.md
+│   ├── data-governance.md
+│   ├── roadmap.md
+│   ├── go-to-market.md
+│   ├── market-analysis.md
+│   ├── technical-decisions.md
+│   ├── use-cases.md
+│   └── time-series-validation.md
+├── pyproject.toml        # Poetry configuration
+├── LICENSE               # MIT License
+└── README.md             # This file
 ```
 
 ## Contributing
@@ -102,5 +178,24 @@ docs/
 - Early adopters: data scientists, analytics engineers, ML practitioners in regulated industries.
 - Planned channels: GitHub Discussions for technical deep dives, a Slack/Discord workspace for roadmap feedback, and periodic community calls.
 
+## Development
+
+**Running tests:**
+```bash
+poetry run pytest
+```
+
+**Code formatting:**
+```bash
+poetry run black src/ tests/
+poetry run ruff check src/ tests/
+```
+
+**Type checking:**
+```bash
+poetry run mypy src/
+```
+
 ## License
-License terms are pending. The MVP will ship under an OSI-approved license, with commercial tiers available for managed hosting and enterprise integrations.
+
+MIT License - see [LICENSE](LICENSE) for details.

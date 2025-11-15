@@ -1,0 +1,399 @@
+"""Main CLI application for AutoXGBoost."""
+
+from pathlib import Path
+from typing import Optional
+
+import typer
+from rich.console import Console
+from rich.panel import Panel
+
+app = typer.Typer(
+    name="autoxgb",
+    help="Automated XGBoost training with governance and explainability",
+    add_completion=False,
+)
+
+console = Console()
+
+
+def version_callback(value: bool) -> None:
+    """Print version and exit."""
+    if value:
+        from autoxgb import __version__
+
+        console.print(f"AutoXGBoost version: {__version__}")
+        raise typer.Exit()
+
+
+@app.callback()
+def main(
+    version: Optional[bool] = typer.Option(
+        None,
+        "--version",
+        "-v",
+        help="Show version and exit",
+        callback=version_callback,
+        is_eager=True,
+    ),
+) -> None:
+    """AutoXGBoost - Automated XGBoost training with governance and explainability."""
+    pass
+
+
+@app.command()
+def train(
+    data_path: Path = typer.Argument(..., help="Path to training data (CSV/Parquet)"),
+    target: str = typer.Argument(..., help="Target column name"),
+    task: str = typer.Option(
+        "auto",
+        help="Task type: 'classification', 'regression', or 'auto' for automatic detection",
+    ),
+    output_dir: Path = typer.Option(
+        Path("./autoxgb_output"), "--output", "-o", help="Output directory for models and reports"
+    ),
+    test_size: float = typer.Option(0.2, help="Test set size (0.0-1.0)"),
+    n_trials: int = typer.Option(100, help="Number of Optuna optimization trials"),
+    time_column: Optional[str] = typer.Option(
+        None, help="Time column for time-series validation"
+    ),
+    random_seed: int = typer.Option(42, help="Random seed for reproducibility"),
+) -> None:
+    """
+    Train an XGBoost model with automated preprocessing and hyperparameter optimization.
+
+    Example:
+        autoxgb train data.csv target_column --task classification --n-trials 50
+    """
+    import pandas as pd
+    from autoxgb import AutoXGBTrainer
+    from autoxgb.validation.evaluator import ModelEvaluator
+
+    console.print(
+        Panel.fit(
+            "[bold cyan]AutoXGBoost Training Pipeline[/bold cyan]",
+            subtitle="Stage 1: Core Engine",
+        )
+    )
+
+    console.print(f"\n[green]✓[/green] Data path: {data_path}")
+    console.print(f"[green]✓[/green] Target column: {target}")
+    console.print(f"[green]✓[/green] Task type: {task}")
+    console.print(f"[green]✓[/green] Output directory: {output_dir}")
+    console.print(f"[green]✓[/green] Optimization trials: {n_trials}")
+
+    # Check file exists
+    if not data_path.exists():
+        console.print(f"\n[red]✗[/red] Error: Data file not found: {data_path}")
+        raise typer.Exit(code=1)
+
+    # Load data
+    console.print("\n[yellow]⚙[/yellow]  Loading data...")
+    try:
+        if data_path.suffix == ".csv":
+            df = pd.read_csv(data_path)
+        elif data_path.suffix in [".parquet", ".pq"]:
+            df = pd.read_parquet(data_path)
+        else:
+            console.print(f"[red]✗[/red] Unsupported file format: {data_path.suffix}")
+            console.print("[dim]Supported formats: .csv, .parquet[/dim]")
+            raise typer.Exit(code=1)
+    except Exception as e:
+        console.print(f"[red]✗[/red] Error loading data: {e}")
+        raise typer.Exit(code=1)
+
+    # Check target column exists
+    if target not in df.columns:
+        console.print(f"[red]✗[/red] Target column '{target}' not found in data")
+        console.print(f"[dim]Available columns: {', '.join(df.columns)}[/dim]")
+        raise typer.Exit(code=1)
+
+    console.print(f"[green]✓[/green] Loaded {len(df)} rows, {len(df.columns)} columns")
+
+    # Prepare features and target
+    X = df.drop(columns=[target])
+    y = df[target]
+
+    # Initialize trainer
+    console.print(f"\n[yellow]⚙[/yellow]  Initializing trainer (task={task}, n_trials={n_trials})...")
+    trainer = AutoXGBTrainer(
+        task=task,
+        n_trials=n_trials,
+        time_column=time_column,
+        random_seed=random_seed,
+    )
+
+    # Train model
+    console.print("\n[yellow]⚙[/yellow]  Training model with hyperparameter optimization...")
+    console.print("[dim]This may take a few minutes...[/dim]")
+
+    try:
+        trainer.fit(X, y, test_size=test_size)
+    except Exception as e:
+        console.print(f"\n[red]✗[/red] Error during training: {e}")
+        raise typer.Exit(code=1)
+
+    console.print("\n[green]✓[/green] Training complete!")
+    console.print(f"[dim]Detected task: {trainer.task}[/dim]")
+
+    # Print metrics
+    if trainer.training_metrics:
+        console.print("\n[bold]📊 Training Metrics:[/bold]")
+        for metric_name, value in trainer.training_metrics.items():
+            if isinstance(value, float):
+                console.print(f"  {metric_name}: {value:.4f}")
+            else:
+                console.print(f"  {metric_name}: {value}")
+
+    # Create output directory
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Save model
+    model_path = output_dir / "model.pkl"
+    trainer.save(model_path)
+    console.print(f"\n[green]✓[/green] Model saved to: {model_path}")
+
+    # Generate evaluation report
+    if trainer.training_metrics:
+        evaluator = ModelEvaluator(task=trainer.task)
+        evaluator.metrics = trainer.training_metrics
+        report = evaluator.generate_report()
+
+        report_path = output_dir / "training_report.txt"
+        with open(report_path, "w") as f:
+            f.write(report)
+
+        console.print(f"[green]✓[/green] Report saved to: {report_path}")
+
+    console.print("\n[bold green]✨ Training pipeline completed successfully![/bold green]")
+
+
+@app.command()
+def validate(
+    data_path: Path = typer.Argument(..., help="Path to validation data (CSV/Parquet)"),
+    model_path: Path = typer.Argument(..., help="Path to trained model (.pkl)"),
+    target: str = typer.Argument(..., help="Target column name"),
+    output_dir: Path = typer.Option(
+        Path("./validation_output"), "--output", "-o", help="Output directory for validation reports"
+    ),
+) -> None:
+    """
+    Validate a trained model on new data.
+
+    Example:
+        autoxgb validate test.csv model.pkl target_column --output ./reports
+    """
+    import pandas as pd
+    from autoxgb import AutoXGBTrainer
+    from autoxgb.validation.evaluator import ModelEvaluator
+
+    console.print(Panel.fit("[bold cyan]Model Validation[/bold cyan]"))
+    console.print(f"\n[green]✓[/green] Data: {data_path}")
+    console.print(f"[green]✓[/green] Model: {model_path}")
+    console.print(f"[green]✓[/green] Target: {target}")
+
+    # Check files exist
+    if not data_path.exists():
+        console.print(f"\n[red]✗[/red] Data file not found: {data_path}")
+        raise typer.Exit(code=1)
+
+    if not model_path.exists():
+        console.print(f"\n[red]✗[/red] Model file not found: {model_path}")
+        raise typer.Exit(code=1)
+
+    # Load data
+    console.print("\n[yellow]⚙[/yellow]  Loading data...")
+    try:
+        if data_path.suffix == ".csv":
+            df = pd.read_csv(data_path)
+        elif data_path.suffix in [".parquet", ".pq"]:
+            df = pd.read_parquet(data_path)
+        else:
+            console.print(f"[red]✗[/red] Unsupported file format: {data_path.suffix}")
+            raise typer.Exit(code=1)
+    except Exception as e:
+        console.print(f"[red]✗[/red] Error loading data: {e}")
+        raise typer.Exit(code=1)
+
+    if target not in df.columns:
+        console.print(f"[red]✗[/red] Target column '{target}' not found")
+        raise typer.Exit(code=1)
+
+    console.print(f"[green]✓[/green] Loaded {len(df)} rows")
+
+    # Load model
+    console.print("\n[yellow]⚙[/yellow]  Loading model...")
+    try:
+        trainer = AutoXGBTrainer.load(model_path)
+    except Exception as e:
+        console.print(f"[red]✗[/red] Error loading model: {e}")
+        raise typer.Exit(code=1)
+
+    console.print(f"[green]✓[/green] Model loaded (task: {trainer.task})")
+
+    # Prepare data
+    X = df.drop(columns=[target])
+    y = df[target]
+
+    # Make predictions
+    console.print("\n[yellow]⚙[/yellow]  Generating predictions...")
+    predictions = trainer.predict(X)
+
+    # Get probabilities for classification
+    probabilities = None
+    if trainer.task == "classification":
+        probabilities = trainer.predict_proba(X)
+
+    # Evaluate
+    console.print("\n[yellow]⚙[/yellow]  Calculating metrics...")
+    evaluator = ModelEvaluator(task=trainer.task)
+    metrics = evaluator.evaluate(y.values, predictions, probabilities)
+
+    # Print metrics
+    console.print("\n[bold]📊 Validation Metrics:[/bold]")
+    for metric_name, value in metrics.items():
+        if isinstance(value, float):
+            console.print(f"  {metric_name}: {value:.4f}")
+        else:
+            console.print(f"  {metric_name}: {value}")
+
+    # Save results
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Save report
+    report = evaluator.generate_report()
+    report_path = output_dir / "validation_report.txt"
+    with open(report_path, "w") as f:
+        f.write(report)
+    console.print(f"\n[green]✓[/green] Report saved to: {report_path}")
+
+    # Save predictions
+    predictions_df = pd.DataFrame({
+        "prediction": predictions
+    })
+    if probabilities is not None:
+        for i in range(probabilities.shape[1]):
+            predictions_df[f"probability_class_{i}"] = probabilities[:, i]
+
+    predictions_path = output_dir / "predictions.csv"
+    predictions_df.to_csv(predictions_path, index=False)
+    console.print(f"[green]✓[/green] Predictions saved to: {predictions_path}")
+
+    console.print("\n[bold green]✨ Validation completed successfully![/bold green]")
+
+
+@app.command()
+def explain(
+    model_path: Path = typer.Argument(..., help="Path to trained model (.pkl)"),
+    data_path: Path = typer.Argument(..., help="Data for SHAP analysis (CSV/Parquet)"),
+    output_dir: Path = typer.Option(
+        Path("./explanations"), "--output", "-o", help="Output directory for SHAP reports"
+    ),
+    n_samples: int = typer.Option(100, help="Number of samples for SHAP analysis"),
+) -> None:
+    """
+    Generate SHAP explanations for a trained model.
+
+    Example:
+        autoxgb explain model.pkl test.csv --n-samples 500 --output ./shap_reports
+    """
+    import pandas as pd
+    from autoxgb import AutoXGBTrainer
+    from autoxgb.explainability.shap_analyzer import SHAPAnalyzer
+
+    console.print(Panel.fit("[bold cyan]Model Explainability (SHAP Analysis)[/bold cyan]"))
+    console.print(f"\n[green]✓[/green] Model: {model_path}")
+    console.print(f"[green]✓[/green] Data: {data_path}")
+    console.print(f"[green]✓[/green] Samples: {n_samples}")
+
+    # Check files exist
+    if not model_path.exists():
+        console.print(f"\n[red]✗[/red] Model file not found: {model_path}")
+        raise typer.Exit(code=1)
+
+    if not data_path.exists():
+        console.print(f"\n[red]✗[/red] Data file not found: {data_path}")
+        raise typer.Exit(code=1)
+
+    # Load data
+    console.print("\n[yellow]⚙[/yellow]  Loading data...")
+    try:
+        if data_path.suffix == ".csv":
+            df = pd.read_csv(data_path)
+        elif data_path.suffix in [".parquet", ".pq"]:
+            df = pd.read_parquet(data_path)
+        else:
+            console.print(f"[red]✗[/red] Unsupported file format")
+            raise typer.Exit(code=1)
+    except Exception as e:
+        console.print(f"[red]✗[/red] Error loading data: {e}")
+        raise typer.Exit(code=1)
+
+    console.print(f"[green]✓[/green] Loaded {len(df)} rows")
+
+    # Load model
+    console.print("\n[yellow]⚙[/yellow]  Loading model...")
+    try:
+        trainer = AutoXGBTrainer.load(model_path)
+    except Exception as e:
+        console.print(f"[red]✗[/red] Error loading model: {e}")
+        raise typer.Exit(code=1)
+
+    console.print(f"[green]✓[/green] Model loaded")
+
+    # Preprocess data
+    console.print("\n[yellow]⚙[/yellow]  Preprocessing data...")
+    X_encoded = trainer.preprocessor.transform(df)
+
+    # Sample if needed
+    if len(X_encoded) > n_samples:
+        X_sample = X_encoded.sample(n=n_samples, random_state=42)
+        console.print(f"[dim]Sampled {n_samples} rows for SHAP analysis[/dim]")
+    else:
+        X_sample = X_encoded
+
+    # Initialize SHAP analyzer
+    console.print("\n[yellow]⚙[/yellow]  Initializing SHAP analyzer...")
+    try:
+        analyzer = SHAPAnalyzer(trainer.model)
+        analyzer.fit(X_sample)
+    except Exception as e:
+        console.print(f"[red]✗[/red] Error initializing SHAP: {e}")
+        console.print("[dim]Make sure SHAP is installed: pip install shap[/dim]")
+        raise typer.Exit(code=1)
+
+    # Calculate SHAP values
+    console.print("\n[yellow]⚙[/yellow]  Calculating SHAP values...")
+    console.print("[dim]This may take a few minutes...[/dim]")
+    try:
+        analyzer.explain(X_sample)
+    except Exception as e:
+        console.print(f"[red]✗[/red] Error calculating SHAP values: {e}")
+        raise typer.Exit(code=1)
+
+    # Get feature importance
+    importance_df = analyzer.get_feature_importance()
+
+    console.print("\n[bold]🎯 Top 10 Most Important Features:[/bold]")
+    for idx, row in importance_df.head(10).iterrows():
+        console.print(f"  {idx+1}. {row['feature']}: {row['importance']:.6f}")
+
+    # Generate comprehensive report
+    console.print("\n[yellow]⚙[/yellow]  Generating SHAP visualizations and reports...")
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        file_paths = analyzer.generate_report(output_dir)
+
+        console.print("\n[green]✓[/green] Reports generated:")
+        for report_type, path in file_paths.items():
+            console.print(f"  - {report_type}: {path}")
+
+    except Exception as e:
+        console.print(f"[yellow]⚠[/yellow]  Warning: Could not generate all visualizations: {e}")
+        console.print("[dim]Some plots require matplotlib to be properly configured[/dim]")
+
+    console.print("\n[bold green]✨ SHAP analysis completed successfully![/bold green]")
+
+
+if __name__ == "__main__":
+    app()
