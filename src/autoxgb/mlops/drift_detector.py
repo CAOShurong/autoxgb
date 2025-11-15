@@ -1,0 +1,377 @@
+"""Drift detection for data and model monitoring.
+
+This module provides statistical drift detection to monitor:
+- Data drift (input feature distribution changes)
+- Prediction drift (output distribution changes)
+- Concept drift (model performance degradation)
+"""
+
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+import numpy as np
+import pandas as pd
+from scipy import stats
+
+
+class DriftDetector:
+    """Detect data and prediction drift over time.
+
+    Uses statistical tests to detect significant changes in:
+    - Feature distributions (data drift)
+    - Prediction distributions (prediction drift)
+    - Model performance (concept drift)
+
+    Args:
+        baseline_data: Reference dataset to compare against
+        baseline_predictions: Reference predictions (optional)
+        significance_level: P-value threshold for drift detection (default: 0.05)
+        categorical_method: Method for categorical drift ('chi2' or 'psi')
+        numerical_method: Method for numerical drift ('ks' or 'wasserstein')
+
+    Example:
+        >>> detector = DriftDetector(baseline_data=X_train)
+        >>> drift_report = detector.detect_drift(new_data=X_new)
+        >>> if drift_report['overall_drift']:
+        ...     print(f"Drift detected! Score: {drift_report['drift_score']}")
+    """
+
+    def __init__(
+        self,
+        baseline_data: pd.DataFrame,
+        baseline_predictions: Optional[np.ndarray] = None,
+        significance_level: float = 0.05,
+        categorical_method: str = "chi2",
+        numerical_method: str = "ks",
+    ):
+        self.baseline_data = baseline_data.copy()
+        self.baseline_predictions = baseline_predictions
+        self.significance_level = significance_level
+        self.categorical_method = categorical_method
+        self.numerical_method = numerical_method
+
+        # Detect column types
+        self.numerical_cols = baseline_data.select_dtypes(include=[np.number]).columns.tolist()
+        self.categorical_cols = baseline_data.select_dtypes(include=["object", "category"]).columns.tolist()
+
+        self.drift_history: List[Dict[str, Any]] = []
+
+    def detect_drift(
+        self,
+        new_data: pd.DataFrame,
+        new_predictions: Optional[np.ndarray] = None,
+        timestamp: Optional[datetime] = None,
+    ) -> Dict[str, Any]:
+        """Detect drift between baseline and new data.
+
+        Args:
+            new_data: New dataset to check for drift
+            new_predictions: New predictions (optional)
+            timestamp: Timestamp for this drift check
+
+        Returns:
+            Dictionary containing drift detection results
+        """
+        if timestamp is None:
+            timestamp = datetime.now()
+
+        results = {
+            "timestamp": timestamp,
+            "overall_drift": False,
+            "drift_score": 0.0,
+            "feature_drift": {},
+            "prediction_drift": None,
+            "drifted_features": [],
+        }
+
+        # Check feature drift
+        feature_drifts = []
+
+        # Numerical features
+        for col in self.numerical_cols:
+            if col not in new_data.columns:
+                continue
+
+            drift_detected, p_value, statistic = self._detect_numerical_drift(
+                self.baseline_data[col].dropna(),
+                new_data[col].dropna(),
+            )
+
+            results["feature_drift"][col] = {
+                "drift_detected": drift_detected,
+                "p_value": float(p_value),
+                "statistic": float(statistic),
+                "method": self.numerical_method,
+                "type": "numerical",
+            }
+
+            if drift_detected:
+                results["drifted_features"].append(col)
+                feature_drifts.append(1.0)
+            else:
+                feature_drifts.append(0.0)
+
+        # Categorical features
+        for col in self.categorical_cols:
+            if col not in new_data.columns:
+                continue
+
+            drift_detected, p_value, statistic = self._detect_categorical_drift(
+                self.baseline_data[col].dropna(),
+                new_data[col].dropna(),
+            )
+
+            results["feature_drift"][col] = {
+                "drift_detected": drift_detected,
+                "p_value": float(p_value) if p_value is not None else None,
+                "statistic": float(statistic) if statistic is not None else None,
+                "method": self.categorical_method,
+                "type": "categorical",
+            }
+
+            if drift_detected:
+                results["drifted_features"].append(col)
+                feature_drifts.append(1.0)
+            else:
+                feature_drifts.append(0.0)
+
+        # Check prediction drift
+        if self.baseline_predictions is not None and new_predictions is not None:
+            pred_drift = self._detect_prediction_drift(
+                self.baseline_predictions,
+                new_predictions,
+            )
+            results["prediction_drift"] = pred_drift
+
+        # Calculate overall drift score (percentage of drifted features)
+        if feature_drifts:
+            results["drift_score"] = float(np.mean(feature_drifts))
+            results["overall_drift"] = results["drift_score"] > 0.2  # 20% threshold
+
+        # Add to history
+        self.drift_history.append(results)
+
+        return results
+
+    def _detect_numerical_drift(
+        self,
+        baseline: pd.Series,
+        new: pd.Series,
+    ) -> Tuple[bool, float, float]:
+        """Detect drift in numerical features.
+
+        Uses Kolmogorov-Smirnov test or Wasserstein distance.
+        """
+        if len(baseline) == 0 or len(new) == 0:
+            return False, 1.0, 0.0
+
+        if self.numerical_method == "ks":
+            # Kolmogorov-Smirnov test
+            statistic, p_value = stats.ks_2samp(baseline, new)
+            drift_detected = p_value < self.significance_level
+            return drift_detected, p_value, statistic
+
+        elif self.numerical_method == "wasserstein":
+            # Wasserstein distance
+            distance = stats.wasserstein_distance(baseline, new)
+            # Normalize by std of baseline
+            baseline_std = baseline.std()
+            if baseline_std > 0:
+                normalized_distance = distance / baseline_std
+            else:
+                normalized_distance = distance
+
+            # Use threshold of 0.1 (10% of std)
+            drift_detected = normalized_distance > 0.1
+            # Create pseudo p-value
+            p_value = 1.0 - min(normalized_distance, 1.0)
+            return drift_detected, p_value, distance
+
+        else:
+            raise ValueError(f"Unknown numerical method: {self.numerical_method}")
+
+    def _detect_categorical_drift(
+        self,
+        baseline: pd.Series,
+        new: pd.Series,
+    ) -> Tuple[bool, Optional[float], Optional[float]]:
+        """Detect drift in categorical features.
+
+        Uses Chi-square test or Population Stability Index (PSI).
+        """
+        if len(baseline) == 0 or len(new) == 0:
+            return False, None, None
+
+        if self.categorical_method == "chi2":
+            # Chi-square test
+            baseline_counts = baseline.value_counts()
+            new_counts = new.value_counts()
+
+            # Align categories
+            all_categories = set(baseline_counts.index) | set(new_counts.index)
+            baseline_freq = np.array([baseline_counts.get(cat, 0) for cat in all_categories])
+            new_freq = np.array([new_counts.get(cat, 0) for cat in all_categories])
+
+            # Add small constant to avoid zeros
+            baseline_freq = baseline_freq + 1
+            new_freq = new_freq + 1
+
+            # Chi-square test
+            try:
+                statistic, p_value = stats.chisquare(new_freq, baseline_freq)
+                drift_detected = p_value < self.significance_level
+                return drift_detected, p_value, statistic
+            except Exception:
+                return False, None, None
+
+        elif self.categorical_method == "psi":
+            # Population Stability Index
+            baseline_dist = baseline.value_counts(normalize=True)
+            new_dist = new.value_counts(normalize=True)
+
+            all_categories = set(baseline_dist.index) | set(new_dist.index)
+
+            psi = 0.0
+            for cat in all_categories:
+                baseline_pct = baseline_dist.get(cat, 0.0001)  # Small value to avoid log(0)
+                new_pct = new_dist.get(cat, 0.0001)
+
+                psi += (new_pct - baseline_pct) * np.log(new_pct / baseline_pct)
+
+            # PSI thresholds: <0.1 no drift, 0.1-0.2 moderate, >0.2 significant
+            drift_detected = psi > 0.1
+            return drift_detected, None, psi
+
+        else:
+            raise ValueError(f"Unknown categorical method: {self.categorical_method}")
+
+    def _detect_prediction_drift(
+        self,
+        baseline_predictions: np.ndarray,
+        new_predictions: np.ndarray,
+    ) -> Dict[str, Any]:
+        """Detect drift in model predictions."""
+        # Check if predictions are continuous or discrete
+        unique_baseline = len(np.unique(baseline_predictions))
+        unique_new = len(np.unique(new_predictions))
+
+        if unique_baseline <= 20 and unique_new <= 20:
+            # Treat as categorical (classification)
+            method = "chi2"
+            baseline_series = pd.Series(baseline_predictions)
+            new_series = pd.Series(new_predictions)
+            drift_detected, p_value, statistic = self._detect_categorical_drift(
+                baseline_series, new_series
+            )
+        else:
+            # Treat as numerical (regression)
+            method = "ks"
+            baseline_series = pd.Series(baseline_predictions)
+            new_series = pd.Series(new_predictions)
+            drift_detected, p_value, statistic = self._detect_numerical_drift(
+                baseline_series, new_series
+            )
+
+        return {
+            "drift_detected": drift_detected,
+            "p_value": p_value,
+            "statistic": statistic,
+            "method": method,
+        }
+
+    def get_drift_summary(self) -> pd.DataFrame:
+        """Get summary of drift history.
+
+        Returns:
+            DataFrame with drift history over time
+        """
+        if not self.drift_history:
+            return pd.DataFrame()
+
+        summary_data = []
+        for record in self.drift_history:
+            summary_data.append({
+                "timestamp": record["timestamp"],
+                "overall_drift": record["overall_drift"],
+                "drift_score": record["drift_score"],
+                "n_drifted_features": len(record["drifted_features"]),
+                "drifted_features": ", ".join(record["drifted_features"]) if record["drifted_features"] else None,
+            })
+
+        return pd.DataFrame(summary_data)
+
+    def generate_report(self, latest_only: bool = True) -> str:
+        """Generate drift detection report.
+
+        Args:
+            latest_only: If True, only report on latest drift check
+
+        Returns:
+            Formatted drift report
+        """
+        if not self.drift_history:
+            return "No drift checks performed yet."
+
+        sections = []
+        sections.append("# Drift Detection Report\n")
+
+        if latest_only and self.drift_history:
+            results = self.drift_history[-1]
+            sections.append(self._format_drift_result(results))
+        else:
+            # Report all drift checks
+            for i, results in enumerate(self.drift_history, 1):
+                sections.append(f"## Drift Check #{i}\n")
+                sections.append(self._format_drift_result(results))
+
+        return "\n".join(sections)
+
+    def _format_drift_result(self, results: Dict[str, Any]) -> str:
+        """Format single drift detection result."""
+        sections = []
+
+        sections.append(f"**Timestamp:** {results['timestamp']}\n")
+        sections.append(f"**Overall Drift:** {'⚠️ YES' if results['overall_drift'] else '✅ NO'}")
+        sections.append(f"**Drift Score:** {results['drift_score']:.2%}\n")
+
+        if results["drifted_features"]:
+            sections.append("### Drifted Features\n")
+            for feature in results["drifted_features"]:
+                drift_info = results["feature_drift"][feature]
+                sections.append(f"- **{feature}** ({drift_info['type']})")
+                sections.append(f"  - Method: {drift_info['method']}")
+                if drift_info['p_value'] is not None:
+                    sections.append(f"  - P-value: {drift_info['p_value']:.4f}")
+                if drift_info['statistic'] is not None:
+                    sections.append(f"  - Statistic: {drift_info['statistic']:.4f}")
+        else:
+            sections.append("### No Feature Drift Detected ✅\n")
+
+        if results["prediction_drift"] is not None:
+            sections.append("### Prediction Drift\n")
+            pred_drift = results["prediction_drift"]
+            sections.append(f"- **Drift Detected:** {'⚠️ YES' if pred_drift['drift_detected'] else '✅ NO'}")
+            if pred_drift['p_value'] is not None:
+                sections.append(f"- **P-value:** {pred_drift['p_value']:.4f}")
+
+        return "\n".join(sections)
+
+    def save_report(self, output_path: Union[str, Path], latest_only: bool = True) -> Path:
+        """Save drift report to file.
+
+        Args:
+            output_path: Path to save report
+            latest_only: If True, only save latest drift check
+
+        Returns:
+            Path to saved file
+        """
+        output_path = Path(output_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+
+        report = self.generate_report(latest_only=latest_only)
+        with open(output_path, "w") as f:
+            f.write(report)
+
+        return output_path

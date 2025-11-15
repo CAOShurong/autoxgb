@@ -1,0 +1,359 @@
+"""Retail and e-commerce domain templates."""
+
+import numpy as np
+import pandas as pd
+
+from autoxgb.templates.base import DomainTemplate
+
+
+class RetailTemplate(DomainTemplate):
+    """Template for retail and e-commerce use cases.
+
+    Supports:
+    - Customer churn prediction
+    - Demand forecasting
+    - Customer lifetime value
+    - Product recommendation scoring
+    """
+
+    def __init__(self):
+        """Initialize retail template."""
+        super().__init__(
+            template_name="retail_customer_churn",
+            domain="retail",
+            use_case="customer_churn",
+            description="Customer churn prediction with engagement and purchase behavior",
+        )
+
+    def _configure(self) -> None:
+        """Configure retail-specific settings."""
+        self.required_features = [
+            "customer_age",
+            "days_since_last_purchase",
+            "total_purchases",
+        ]
+
+        self.optional_features = [
+            "customer_lifetime_value",
+            "average_order_value",
+            "purchase_frequency",
+            "product_categories_purchased",
+            "support_tickets",
+            "email_engagement_rate",
+            "app_usage_days",
+            "discount_usage_rate",
+            "return_rate",
+        ]
+
+        self.evaluation_metrics = [
+            "auc_roc",
+            "precision",
+            "recall",
+            "f1_score",
+            "lift_at_k",
+        ]
+
+        self.compliance_checks = [
+            "gdpr_compliance",
+            "data_retention_policy",
+        ]
+
+        self.recommended_hyperparameters = {
+            "max_depth": 6,
+            "learning_rate": 0.1,
+            "n_estimators": 150,
+            "min_child_weight": 3,
+            "subsample": 0.8,
+            "colsample_bytree": 0.8,
+            "scale_pos_weight": 2.0,
+            "objective": "binary:logistic",
+            "eval_metric": "auc",
+        }
+
+    def engineer_features(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Apply retail-specific feature engineering.
+
+        Args:
+            data: Input DataFrame
+
+        Returns:
+            DataFrame with engineered features
+        """
+        df = data.copy()
+
+        # Recency features
+        if "days_since_last_purchase" in df.columns:
+            df["recency_segment"] = pd.cut(
+                df["days_since_last_purchase"],
+                bins=[0, 30, 90, 180, 365, np.inf],
+                labels=["very_recent", "recent", "moderate", "at_risk", "churned"],
+            )
+            df["inactive_customer"] = (df["days_since_last_purchase"] > 180).astype(int)
+
+        # Frequency features
+        if "total_purchases" in df.columns:
+            df["frequency_segment"] = pd.cut(
+                df["total_purchases"],
+                bins=[0, 1, 5, 10, 20, np.inf],
+                labels=["one_time", "occasional", "regular", "frequent", "loyal"],
+            )
+            df["high_frequency"] = (df["total_purchases"] > 10).astype(int)
+
+        # Monetary features
+        if "customer_lifetime_value" in df.columns:
+            df["log_clv"] = np.log1p(df["customer_lifetime_value"])
+            df["value_segment"] = pd.cut(
+                df["customer_lifetime_value"],
+                bins=[0, 100, 500, 1000, 5000, np.inf],
+                labels=["low", "medium", "high", "very_high", "vip"],
+            )
+
+        if "average_order_value" in df.columns:
+            df["log_aov"] = np.log1p(df["average_order_value"])
+            df["high_value_orders"] = (df["average_order_value"] > 200).astype(int)
+
+        # RFM score (Recency, Frequency, Monetary)
+        rfm_components = []
+        if "days_since_last_purchase" in df.columns:
+            # Lower is better for recency
+            recency_score = 5 - pd.qcut(
+                df["days_since_last_purchase"], q=5, labels=False, duplicates="drop"
+            )
+            rfm_components.append(recency_score)
+
+        if "total_purchases" in df.columns:
+            # Higher is better for frequency
+            frequency_score = pd.qcut(
+                df["total_purchases"], q=5, labels=False, duplicates="drop"
+            )
+            rfm_components.append(frequency_score)
+
+        if "customer_lifetime_value" in df.columns:
+            # Higher is better for monetary
+            monetary_score = pd.qcut(
+                df["customer_lifetime_value"], q=5, labels=False, duplicates="drop"
+            )
+            rfm_components.append(monetary_score)
+
+        if rfm_components:
+            df["rfm_score"] = sum(rfm_components)
+
+        # Engagement features
+        if "email_engagement_rate" in df.columns:
+            df["high_engagement"] = (df["email_engagement_rate"] > 0.3).astype(int)
+            df["low_engagement"] = (df["email_engagement_rate"] < 0.1).astype(int)
+
+        if "app_usage_days" in df.columns:
+            df["active_app_user"] = (df["app_usage_days"] > 15).astype(int)
+
+        # Behavior features
+        if "discount_usage_rate" in df.columns:
+            df["discount_dependent"] = (df["discount_usage_rate"] > 0.7).astype(int)
+
+        if "return_rate" in df.columns:
+            df["high_return_rate"] = (df["return_rate"] > 0.2).astype(int)
+
+        # Support interaction
+        if "support_tickets" in df.columns:
+            df["has_support_issues"] = (df["support_tickets"] > 0).astype(int)
+            df["frequent_support"] = (df["support_tickets"] > 3).astype(int)
+
+        # Diversity features
+        if "product_categories_purchased" in df.columns:
+            df["single_category"] = (df["product_categories_purchased"] == 1).astype(int)
+            df["diverse_shopper"] = (df["product_categories_purchased"] > 5).astype(int)
+
+        # Churn risk score
+        risk_factors = []
+        if "days_since_last_purchase" in df.columns:
+            risk_factors.append((df["days_since_last_purchase"] > 90).astype(int))
+        if "email_engagement_rate" in df.columns:
+            risk_factors.append((df["email_engagement_rate"] < 0.1).astype(int))
+        if "support_tickets" in df.columns:
+            risk_factors.append((df["support_tickets"] > 2).astype(int))
+
+        if risk_factors:
+            df["churn_risk_flags"] = sum(risk_factors)
+
+        return df
+
+    def _run_compliance_check(
+        self,
+        check_name: str,
+        model: any,
+        data: pd.DataFrame,
+    ) -> dict:
+        """Run retail-specific compliance checks.
+
+        Args:
+            check_name: Name of the check
+            model: Trained model
+            data: Dataset
+
+        Returns:
+            Check result
+        """
+        if check_name == "gdpr_compliance":
+            # Check for proper data handling
+            pii_fields = ["email", "phone", "address", "name"]
+            found_pii = [field for field in pii_fields if field in data.columns]
+
+            if found_pii:
+                return {
+                    "check": check_name,
+                    "passed": False,
+                    "message": f"PII fields found: {', '.join(found_pii)}. Ensure GDPR compliance.",
+                    "warning": True,
+                }
+            return {
+                "check": check_name,
+                "passed": True,
+                "message": "No direct PII found in features",
+                "warning": False,
+            }
+
+        elif check_name == "data_retention_policy":
+            return {
+                "check": check_name,
+                "passed": True,
+                "message": "Ensure customer data retention complies with privacy policies",
+                "warning": True,
+            }
+
+        return super()._run_compliance_check(check_name, model, data)
+
+
+class DemandForecastingTemplate(DomainTemplate):
+    """Template for demand forecasting use cases."""
+
+    def __init__(self):
+        """Initialize demand forecasting template."""
+        super().__init__(
+            template_name="retail_demand_forecasting",
+            domain="retail",
+            use_case="demand_forecasting",
+            description="Product demand forecasting for inventory optimization",
+        )
+
+    def _configure(self) -> None:
+        """Configure demand forecasting settings."""
+        self.required_features = [
+            "product_id",
+            "date",
+            "historical_sales",
+        ]
+
+        self.optional_features = [
+            "price",
+            "promotions",
+            "seasonality_index",
+            "day_of_week",
+            "month",
+            "holiday_indicator",
+            "competitor_price",
+            "inventory_level",
+            "web_traffic",
+        ]
+
+        self.evaluation_metrics = [
+            "mae",
+            "rmse",
+            "mape",
+            "r2_score",
+        ]
+
+        self.compliance_checks = [
+            "forecast_accuracy_threshold",
+        ]
+
+        self.recommended_hyperparameters = {
+            "max_depth": 5,
+            "learning_rate": 0.05,
+            "n_estimators": 200,
+            "min_child_weight": 3,
+            "subsample": 0.8,
+            "colsample_bytree": 0.8,
+            "objective": "reg:squarederror",
+            "eval_metric": "rmse",
+        }
+
+    def engineer_features(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Apply demand forecasting feature engineering.
+
+        Args:
+            data: Input DataFrame
+
+        Returns:
+            DataFrame with engineered features
+        """
+        df = data.copy()
+
+        # Time-based features
+        if "date" in df.columns:
+            if not pd.api.types.is_datetime64_any_dtype(df["date"]):
+                df["date"] = pd.to_datetime(df["date"])
+
+            df["day_of_week"] = df["date"].dt.dayofweek
+            df["day_of_month"] = df["date"].dt.day
+            df["month"] = df["date"].dt.month
+            df["quarter"] = df["date"].dt.quarter
+            df["week_of_year"] = df["date"].dt.isocalendar().week
+            df["is_weekend"] = (df["day_of_week"] >= 5).astype(int)
+            df["is_month_start"] = df["date"].dt.is_month_start.astype(int)
+            df["is_month_end"] = df["date"].dt.is_month_end.astype(int)
+
+        # Lag features (for time series)
+        if "historical_sales" in df.columns and "product_id" in df.columns:
+            df = df.sort_values(["product_id", "date"])
+
+            for lag in [1, 7, 14, 30]:
+                df[f"sales_lag_{lag}"] = df.groupby("product_id")["historical_sales"].shift(lag)
+
+            # Rolling averages
+            for window in [7, 14, 30]:
+                df[f"sales_rolling_mean_{window}"] = (
+                    df.groupby("product_id")["historical_sales"]
+                    .rolling(window=window, min_periods=1)
+                    .mean()
+                    .reset_index(level=0, drop=True)
+                )
+
+        # Price features
+        if "price" in df.columns:
+            df["log_price"] = np.log1p(df["price"])
+
+            if "competitor_price" in df.columns:
+                df["price_ratio"] = df["price"] / (df["competitor_price"] + 1)
+                df["price_competitive"] = (df["price"] <= df["competitor_price"]).astype(int)
+
+        # Promotion features
+        if "promotions" in df.columns:
+            df["on_promotion"] = (df["promotions"] > 0).astype(int)
+
+        return df
+
+    def _run_compliance_check(
+        self,
+        check_name: str,
+        model: any,
+        data: pd.DataFrame,
+    ) -> dict:
+        """Run demand forecasting compliance checks.
+
+        Args:
+            check_name: Name of the check
+            model: Trained model
+            data: Dataset
+
+        Returns:
+            Check result
+        """
+        if check_name == "forecast_accuracy_threshold":
+            return {
+                "check": check_name,
+                "passed": True,
+                "message": "Monitor MAPE - target <15% for operational use",
+                "warning": True,
+            }
+
+        return super()._run_compliance_check(check_name, model, data)

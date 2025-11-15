@@ -1,0 +1,376 @@
+"""Unit tests for BiasAnalyzer."""
+
+import numpy as np
+import pandas as pd
+import pytest
+from sklearn.datasets import make_classification
+
+from autoxgb.reporting.bias_analyzer import BiasAnalyzer
+
+
+@pytest.fixture
+def classification_bias_data():
+    """Create classification data with bias."""
+    np.random.seed(42)
+
+    # Generate base data
+    X, y = make_classification(n_samples=1000, n_features=10, random_state=42)
+
+    # Create sensitive attribute with bias
+    # Group A has better outcomes than Group B
+    sensitive = np.random.choice(["Group_A", "Group_B"], 1000, p=[0.6, 0.4])
+
+    # Create predictions with bias (Group A gets better predictions)
+    predictions = y.copy()
+    # Introduce errors more frequently for Group B
+    group_b_mask = sensitive == "Group_B"
+    flip_indices = np.random.choice(
+        np.where(group_b_mask)[0],
+        size=int(np.sum(group_b_mask) * 0.2),
+        replace=False
+    )
+    predictions[flip_indices] = 1 - predictions[flip_indices]
+
+    sensitive_df = pd.DataFrame({"group": sensitive})
+
+    return predictions, y, sensitive_df
+
+
+@pytest.fixture
+def regression_bias_data():
+    """Create regression data with bias."""
+    np.random.seed(42)
+
+    # Generate predictions and true values
+    true_values = np.random.randn(1000) * 10 + 50
+    predictions = true_values + np.random.randn(1000) * 2  # Add some noise
+
+    # Create sensitive attribute
+    sensitive = np.random.choice(["Group_A", "Group_B"], 1000)
+
+    # Add bias: Group B predictions are systematically worse
+    group_b_mask = sensitive == "Group_B"
+    predictions[group_b_mask] += 5  # Systematic error for Group B
+
+    sensitive_df = pd.DataFrame({"group": sensitive})
+
+    return predictions, true_values, sensitive_df
+
+
+def test_bias_analyzer_initialization_classification(classification_bias_data):
+    """Test bias analyzer initialization for classification."""
+    predictions, true_labels, sensitive_features = classification_bias_data
+
+    analyzer = BiasAnalyzer(
+        predictions=predictions,
+        true_labels=true_labels,
+        sensitive_features=sensitive_features,
+        task_type="classification",
+    )
+
+    assert analyzer.task_type == "classification"
+    assert len(analyzer.predictions) == len(true_labels)
+    assert len(analyzer.sensitive_features) == len(predictions)
+
+
+def test_bias_analyzer_initialization_regression(regression_bias_data):
+    """Test bias analyzer initialization for regression."""
+    predictions, true_labels, sensitive_features = regression_bias_data
+
+    analyzer = BiasAnalyzer(
+        predictions=predictions,
+        true_labels=true_labels,
+        sensitive_features=sensitive_features,
+        task_type="regression",
+    )
+
+    assert analyzer.task_type == "regression"
+
+
+def test_analyze_classification_bias(classification_bias_data):
+    """Test bias analysis for classification."""
+    predictions, true_labels, sensitive_features = classification_bias_data
+
+    analyzer = BiasAnalyzer(
+        predictions=predictions,
+        true_labels=true_labels,
+        sensitive_features=sensitive_features,
+        task_type="classification",
+    )
+
+    results = analyzer.analyze()
+
+    # Should have results for the 'group' attribute
+    assert "group" in results
+
+    group_results = results["group"]
+    assert "group_metrics" in group_results
+    assert "fairness_metrics" in group_results
+    assert "summary" in group_results
+
+
+def test_group_metrics_classification(classification_bias_data):
+    """Test group metrics calculation for classification."""
+    predictions, true_labels, sensitive_features = classification_bias_data
+
+    analyzer = BiasAnalyzer(
+        predictions=predictions,
+        true_labels=true_labels,
+        sensitive_features=sensitive_features,
+        task_type="classification",
+    )
+
+    results = analyzer.analyze()
+    group_metrics = results["group"]["group_metrics"]
+
+    # Should have metrics for both groups
+    assert "Group_A" in group_metrics
+    assert "Group_B" in group_metrics
+
+    # Check Group A metrics
+    group_a = group_metrics["Group_A"]
+    assert "size" in group_a
+    assert "accuracy" in group_a
+    assert "precision" in group_a
+    assert "recall" in group_a
+    assert "f1_score" in group_a
+    assert "selection_rate" in group_a
+
+    # Check that metrics are valid
+    assert 0 <= group_a["accuracy"] <= 1
+    assert 0 <= group_a["precision"] <= 1
+    assert 0 <= group_a["recall"] <= 1
+    assert 0 <= group_a["f1_score"] <= 1
+
+
+def test_fairness_metrics_classification(classification_bias_data):
+    """Test fairness metrics for classification."""
+    predictions, true_labels, sensitive_features = classification_bias_data
+
+    analyzer = BiasAnalyzer(
+        predictions=predictions,
+        true_labels=true_labels,
+        sensitive_features=sensitive_features,
+        task_type="classification",
+    )
+
+    results = analyzer.analyze()
+    fairness = results["group"]["fairness_metrics"]
+
+    # Check demographic parity
+    assert "demographic_parity_ratio" in fairness
+    assert "demographic_parity_difference" in fairness
+    assert 0 <= fairness["demographic_parity_ratio"] <= 1
+
+    # Check equal opportunity
+    assert "equal_opportunity_difference" in fairness
+
+    # Check overall fairness score
+    assert "overall_fairness_score" in fairness
+    assert 0 <= fairness["overall_fairness_score"] <= 100
+
+
+def test_analyze_regression_bias(regression_bias_data):
+    """Test bias analysis for regression."""
+    predictions, true_labels, sensitive_features = regression_bias_data
+
+    analyzer = BiasAnalyzer(
+        predictions=predictions,
+        true_labels=true_labels,
+        sensitive_features=sensitive_features,
+        task_type="regression",
+    )
+
+    results = analyzer.analyze()
+
+    assert "group" in results
+    assert "group_metrics" in results["group"]
+    assert "fairness_metrics" in results["group"]
+
+
+def test_group_metrics_regression(regression_bias_data):
+    """Test group metrics calculation for regression."""
+    predictions, true_labels, sensitive_features = regression_bias_data
+
+    analyzer = BiasAnalyzer(
+        predictions=predictions,
+        true_labels=true_labels,
+        sensitive_features=sensitive_features,
+        task_type="regression",
+    )
+
+    results = analyzer.analyze()
+    group_metrics = results["group"]["group_metrics"]
+
+    # Check Group A metrics
+    group_a = group_metrics["Group_A"]
+    assert "size" in group_a
+    assert "mae" in group_a
+    assert "mse" in group_a
+    assert "rmse" in group_a
+    assert "r2" in group_a
+    assert "mean_prediction" in group_a
+    assert "mean_actual" in group_a
+
+
+def test_fairness_metrics_regression(regression_bias_data):
+    """Test fairness metrics for regression."""
+    predictions, true_labels, sensitive_features = regression_bias_data
+
+    analyzer = BiasAnalyzer(
+        predictions=predictions,
+        true_labels=true_labels,
+        sensitive_features=sensitive_features,
+        task_type="regression",
+    )
+
+    results = analyzer.analyze()
+    fairness = results["group"]["fairness_metrics"]
+
+    # Check error parity metrics
+    assert "mae_ratio" in fairness
+    assert "mae_difference" in fairness
+    assert "rmse_ratio" in fairness
+    assert "rmse_difference" in fairness
+    assert "r2_difference" in fairness
+
+    # Check overall fairness score
+    assert "overall_fairness_score" in fairness
+    assert 0 <= fairness["overall_fairness_score"] <= 100
+
+
+def test_multiple_sensitive_attributes():
+    """Test with multiple sensitive attributes."""
+    np.random.seed(42)
+
+    predictions = np.random.choice([0, 1], 500)
+    true_labels = np.random.choice([0, 1], 500)
+
+    sensitive_features = pd.DataFrame({
+        "gender": np.random.choice(["Male", "Female"], 500),
+        "age_group": np.random.choice(["Young", "Old"], 500),
+    })
+
+    analyzer = BiasAnalyzer(
+        predictions=predictions,
+        true_labels=true_labels,
+        sensitive_features=sensitive_features,
+        task_type="classification",
+    )
+
+    results = analyzer.analyze()
+
+    # Should have results for both attributes
+    assert "gender" in results
+    assert "age_group" in results
+
+
+def test_generate_report_classification(classification_bias_data):
+    """Test report generation for classification."""
+    predictions, true_labels, sensitive_features = classification_bias_data
+
+    analyzer = BiasAnalyzer(
+        predictions=predictions,
+        true_labels=true_labels,
+        sensitive_features=sensitive_features,
+        task_type="classification",
+    )
+
+    report = analyzer.generate_report()
+
+    # Check that report contains key sections
+    assert "Bias and Fairness Analysis Report" in report
+    assert "Classification" in report  # Task type
+    assert "Analysis: group" in report
+    assert "Performance by Group" in report
+    assert "Fairness Metrics" in report
+    assert "Recommendations" in report
+
+
+def test_generate_report_regression(regression_bias_data):
+    """Test report generation for regression."""
+    predictions, true_labels, sensitive_features = regression_bias_data
+
+    analyzer = BiasAnalyzer(
+        predictions=predictions,
+        true_labels=true_labels,
+        sensitive_features=sensitive_features,
+        task_type="regression",
+    )
+
+    report = analyzer.generate_report()
+
+    assert "Bias and Fairness Analysis Report" in report
+    assert "Regression" in report  # Task type
+    assert "MAE" in report  # Should have regression metrics
+
+
+def test_save_report(classification_bias_data, tmp_path):
+    """Test saving bias report to file."""
+    predictions, true_labels, sensitive_features = classification_bias_data
+
+    analyzer = BiasAnalyzer(
+        predictions=predictions,
+        true_labels=true_labels,
+        sensitive_features=sensitive_features,
+        task_type="classification",
+    )
+
+    analyzer.analyze()
+
+    output_path = tmp_path / "bias_report.md"
+    saved_path = analyzer.save_report(output_path)
+
+    assert saved_path.exists()
+    assert saved_path == output_path
+
+    # Read and verify content
+    with open(saved_path, "r") as f:
+        content = f.read()
+        assert "Bias and Fairness Analysis Report" in content
+
+
+def test_perfect_fairness():
+    """Test with perfectly fair predictions."""
+    np.random.seed(42)
+
+    # Create perfectly fair predictions (same for both groups)
+    predictions = np.random.choice([0, 1], 500)
+    true_labels = predictions.copy()  # Perfect predictions
+
+    sensitive_features = pd.DataFrame({
+        "group": np.random.choice(["A", "B"], 500),
+    })
+
+    analyzer = BiasAnalyzer(
+        predictions=predictions,
+        true_labels=true_labels,
+        sensitive_features=sensitive_features,
+        task_type="classification",
+    )
+
+    results = analyzer.analyze()
+    fairness = results["group"]["fairness_metrics"]
+
+    # Should have high fairness score
+    assert fairness["overall_fairness_score"] >= 90
+
+
+def test_single_group():
+    """Test with single group (edge case)."""
+    predictions = np.array([0, 1, 0, 1])
+    true_labels = np.array([0, 1, 0, 1])
+    sensitive_features = pd.DataFrame({"group": ["A", "A", "A", "A"]})
+
+    analyzer = BiasAnalyzer(
+        predictions=predictions,
+        true_labels=true_labels,
+        sensitive_features=sensitive_features,
+        task_type="classification",
+    )
+
+    results = analyzer.analyze()
+
+    # Should still work with single group
+    assert "group" in results
+    assert len(results["group"]["group_metrics"]) == 1

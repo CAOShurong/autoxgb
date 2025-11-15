@@ -13,15 +13,15 @@ AutoXGBoost is an LLM-assisted AutoML engine built around XGBoost for structured
 - Conversational assistant that orchestrates pipelines and explains results
 
 ## Roadmap Snapshot
-| Stage | Focus | Key Outcomes |
-| ----- | ----- | ------------ |
-| 1 | Core engine | Python package with automated training, evaluation, CLI |
-| 2 | Explainability | LLM-generated reports, interactive dashboards |
-| 3 | Continuous ops | Drift monitoring, retraining, notifications |
-| 4 | Domain templates | Industry-specific pipelines and metrics |
-| 5 | SaaS experience | Hosted API, multi-tenant dashboard, billing |
-| 6 | Advanced temporal | Streaming inference, real-time forecasting |
-| 7 | Human-in-the-loop | Visual pipeline editor, chat-driven adjustments |
+| Stage | Focus | Key Outcomes | Status |
+| ----- | ----- | ------------ | ------ |
+| 1 | Core engine | Python package with automated training, evaluation, CLI | ✅ **COMPLETE** |
+| 2 | Explainability | Reporting toolkit, interactive dashboards, bias analysis | ✅ **COMPLETE** |
+| 3 | Continuous ops | Drift monitoring, retraining, notifications | 📋 Planned |
+| 4 | Domain templates | Industry-specific pipelines and metrics | 📋 Planned |
+| 5 | SaaS experience | Hosted API, multi-tenant dashboard, billing | 📋 Planned |
+| 6 | Advanced temporal | Streaming inference, real-time forecasting | 📋 Planned |
+| 7 | Human-in-the-loop | Visual pipeline editor, chat-driven adjustments | 📋 Planned |
 
 Detailed design documents live under [`docs/`](docs/).
 
@@ -45,6 +45,18 @@ poetry shell
 
 # Verify installation
 autoxgb --version
+```
+
+**With optional features:**
+```bash
+# Install with interactive UI (Streamlit)
+poetry install -E ui
+
+# Install with data connectors
+poetry install -E connectors
+
+# Install with all features
+poetry install -E all
 ```
 
 **With optional connectors:**

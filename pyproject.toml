@@ -1,7 +1,7 @@
 [tool.poetry]
 name = "autoxgb"
-version = "0.1.0"
-description = "Automated XGBoost training with governance and explainability"
+version = "0.4.0"
+description = "Automated XGBoost training with governance, explainability, continuous operations, and domain templates"
 authors = ["Dipankar <dipankar@example.com>"]
 readme = "README.md"
 license = "MIT"
@@ -48,6 +48,13 @@ pydantic-settings = "^2.1.0"
 pyarrow = {version = "^14.0.0", optional = true}
 sqlalchemy = {version = "^2.0.0", optional = true}
 
+# Stage 2: Explainable Experience
+streamlit = {version = "^1.29.0", optional = true, python = ">=3.9,<3.9.7 || >3.9.7,<4.0"}
+scipy = "^1.11.0"
+
+# Stage 3: Continuous Operations
+requests = "^2.31.0"
+
 [tool.poetry.group.dev.dependencies]
 # Testing
 pytest = "^7.4.0"
@@ -66,6 +73,8 @@ types-pyyaml = "^6.0.0"
 
 [tool.poetry.extras]
 connectors = ["pyarrow", "sqlalchemy"]
+ui = ["streamlit"]
+all = ["pyarrow", "sqlalchemy", "streamlit"]
 
 [tool.poetry.scripts]
 autoxgb = "autoxgb.cli.main:app"

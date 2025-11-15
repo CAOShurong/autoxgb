@@ -1,0 +1,168 @@
+"""Unit tests for DriftDetector."""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from autoxgb.mlops.drift_detector import DriftDetector
+
+
+@pytest.fixture
+def sample_data():
+    """Create sample dataset for testing."""
+    np.random.seed(42)
+
+    df = pd.DataFrame({
+        "numerical_1": np.random.randn(1000),
+        "numerical_2": np.random.randn(1000) * 10 + 50,
+        "categorical_1": np.random.choice(["A", "B", "C"], 1000),
+        "categorical_2": np.random.choice([f"cat_{i}" for i in range(10)], 1000),
+    })
+
+    return df
+
+
+def test_drift_detector_initialization(sample_data):
+    """Test drift detector initialization."""
+    detector = DriftDetector(baseline_data=sample_data)
+
+    assert detector.baseline_data is not None
+    assert len(detector.numerical_cols) == 2
+    assert len(detector.categorical_cols) == 2
+    assert detector.significance_level == 0.05
+
+
+def test_no_drift_detection(sample_data):
+    """Test when there is no drift (same distribution)."""
+    detector = DriftDetector(baseline_data=sample_data)
+
+    # Use same data - should detect no drift
+    result = detector.detect_drift(new_data=sample_data)
+
+    assert result["overall_drift"] == False
+    assert result["drift_score"] < 0.2  # Less than 20% threshold
+    assert len(result["drifted_features"]) == 0
+
+
+def test_numerical_drift_detection(sample_data):
+    """Test detection of drift in numerical features."""
+    detector = DriftDetector(baseline_data=sample_data, numerical_method="ks")
+
+    # Create drifted data (shift mean)
+    drifted_data = sample_data.copy()
+    drifted_data["numerical_1"] = drifted_data["numerical_1"] + 5  # Significant shift
+
+    result = detector.detect_drift(new_data=drifted_data)
+
+    assert "numerical_1" in result["drifted_features"]
+    assert result["feature_drift"]["numerical_1"]["drift_detected"] == True
+
+
+def test_categorical_drift_detection(sample_data):
+    """Test detection of drift in categorical features."""
+    detector = DriftDetector(baseline_data=sample_data, categorical_method="chi2")
+
+    # Create drifted data (change distribution)
+    drifted_data = sample_data.copy()
+    # Change most values to "A"
+    drifted_data["categorical_1"] = "A"
+
+    result = detector.detect_drift(new_data=drifted_data)
+
+    assert "categorical_1" in result["drifted_features"]
+    assert result["feature_drift"]["categorical_1"]["drift_detected"] == True
+
+
+def test_wasserstein_method(sample_data):
+    """Test Wasserstein distance method for numerical drift."""
+    detector = DriftDetector(baseline_data=sample_data, numerical_method="wasserstein")
+
+    # Create drifted data
+    drifted_data = sample_data.copy()
+    drifted_data["numerical_1"] = drifted_data["numerical_1"] * 2  # Scale change
+
+    result = detector.detect_drift(new_data=drifted_data)
+
+    assert "numerical_1" in result["feature_drift"]
+    assert result["feature_drift"]["numerical_1"]["method"] == "wasserstein"
+
+
+def test_psi_method(sample_data):
+    """Test PSI method for categorical drift."""
+    detector = DriftDetector(baseline_data=sample_data, categorical_method="psi")
+
+    # Create drifted data
+    drifted_data = sample_data.copy()
+    drifted_data["categorical_1"] = np.random.choice(["A", "B"], 1000, p=[0.9, 0.1])
+
+    result = detector.detect_drift(new_data=drifted_data)
+
+    assert "categorical_1" in result["feature_drift"]
+    assert result["feature_drift"]["categorical_1"]["method"] == "psi"
+
+
+def test_prediction_drift_detection(sample_data):
+    """Test prediction drift detection."""
+    baseline_predictions = np.random.choice([0, 1], 1000, p=[0.5, 0.5])
+    detector = DriftDetector(
+        baseline_data=sample_data,
+        baseline_predictions=baseline_predictions
+    )
+
+    # Create drifted predictions (different distribution)
+    new_predictions = np.random.choice([0, 1], 1000, p=[0.8, 0.2])
+
+    result = detector.detect_drift(
+        new_data=sample_data,
+        new_predictions=new_predictions
+    )
+
+    assert result["prediction_drift"] is not None
+    assert result["prediction_drift"]["drift_detected"] == True
+
+
+def test_drift_history(sample_data):
+    """Test drift history tracking."""
+    detector = DriftDetector(baseline_data=sample_data)
+
+    # Run multiple drift checks
+    detector.detect_drift(new_data=sample_data)
+    detector.detect_drift(new_data=sample_data)
+
+    assert len(detector.drift_history) == 2
+
+
+def test_drift_summary(sample_data):
+    """Test drift summary generation."""
+    detector = DriftDetector(baseline_data=sample_data)
+
+    detector.detect_drift(new_data=sample_data)
+    summary = detector.get_drift_summary()
+
+    assert isinstance(summary, pd.DataFrame)
+    assert len(summary) == 1
+    assert "drift_score" in summary.columns
+
+
+def test_generate_report(sample_data):
+    """Test drift report generation."""
+    detector = DriftDetector(baseline_data=sample_data)
+
+    detector.detect_drift(new_data=sample_data)
+    report = detector.generate_report()
+
+    assert "Drift Detection Report" in report
+    assert "Overall Drift" in report
+
+
+def test_save_report(sample_data, tmp_path):
+    """Test saving drift report to file."""
+    detector = DriftDetector(baseline_data=sample_data)
+
+    detector.detect_drift(new_data=sample_data)
+
+    output_path = tmp_path / "drift_report.md"
+    saved_path = detector.save_report(output_path)
+
+    assert saved_path.exists()
+    assert saved_path == output_path

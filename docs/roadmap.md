@@ -20,27 +20,28 @@ AutoXGBoost is planned as a staged rollout that starts with a focused Python eng
 
 ## Stage 4 — Domain Templates
 - Deliverable: vertical-specific presets (finance, retail, manufacturing, healthcare, logistics).
-- Capabilities: domain-aware preprocessing, metric selection, feature engineering recipes, compliance-ready reports.
+- Capabilities: domain-aware preprocessing, metric selection, feature engineering recipes, compliance-ready reports, LLM-powered narratives for business-friendly insights.
 - Goal: reduce time-to-value for industries where tabular ML has clear patterns and regulations.
 
-## Stage 5 — Hosted Platform
-- Deliverable: multi-tenant SaaS offering with REST API and dashboard.
-- Capabilities: dataset uploads, job orchestration, training status streams, billing, team workspaces, governance controls.
-- Goal: provide a turnkey AutoML service that scales beyond code-first users.
+## Stage 5 — Advanced Temporal
+- Deliverable: enhanced engine for sophisticated time-series modeling and forecasting.
+- Capabilities: automatic lag generation with ACF/PACF analysis, seasonal decomposition (STL), holiday calendars, cyclical encoding, multi-horizon forecasting with prediction intervals, walk-forward validation, specialized temporal metrics (MASE, SMAPE).
+- Goal: address mission-critical forecasting, demand prediction, and temporal workloads with state-of-the-art time-series features.
 
-## Stage 6 — Advanced Temporal & Streaming
-- Deliverable: enhanced engine for sophisticated time-series modeling and online inference.
-- Capabilities: advanced feature generation (seasonal decomposition, hierarchical forecasting), probabilistic forecasting options, backtesting suites, streaming endpoints via Kafka/Redis connectors, low-latency drift detection.
-- Goal: address mission-critical forecasting, predictive maintenance, and other temporal workloads requiring real-time responsiveness.
+## Stage 6 — Human-in-the-Loop Studio
+- Deliverable: interactive pipeline editor with LLM-powered conversational controls (Jupyter/Streamlit extension).
+- Capabilities: visual data pipeline builder, interactive hyperparameter tuning, conversational workflow modifications, quick experiment rollback/comparisons, guided feature engineering suggestions, collaborative annotations.
+- Goal: let analysts and business users collaborate with the ML system through natural language and visual interfaces.
 
-## Stage 7 — Human-in-the-Loop Studio
-- Deliverable: browser-based pipeline editor with LLM chat controls.
-- Capabilities: visual data pipelines, interactive hyperparameter tweaking, quick rollback/version comparisons, conversational instructions to modify workflows.
-- Goal: let analysts and business users collaborate with the system in real time.
+## Stage 7 — SaaS Platform
+- Deliverable: multi-tenant SaaS offering with REST API and web dashboard.
+- Capabilities: dataset uploads, job orchestration, training status streams, model deployment APIs, API key management, usage analytics, billing, team workspaces, governance controls, white-label options.
+- Goal: provide a turnkey AutoML service that scales beyond code-first users and enables enterprise deployment.
 
 ## Milestone Cadence
 - Stages 1–2: 3–6 months focused on developer adoption and explainability.
-- Stages 3–5: 6–12 months layering operational reliability and monetization.
-- Stages 6–7: expands sophistication based on user feedback and market traction.
+- Stages 3–5: 6–12 months layering operational reliability and advanced time-series capabilities.
+- Stage 6: adds conversational intelligence and human-in-the-loop workflows.
+- Stage 7: expands to full SaaS platform based on user feedback and market traction.
 
 Progress reviews occur at the end of each stage with success metrics covering model quality, usability, retention, and revenue targets where applicable.
