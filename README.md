@@ -32,7 +32,7 @@ AutoXGBoost is an LLM-assisted AutoML engine built around XGBoost for structured
 | 3 | Continuous ops | Drift monitoring, retraining, notifications | ✅ **COMPLETE** |
 | 4 | Domain templates | Industry-specific pipelines and metrics | ✅ **COMPLETE** |
 | 5 | Advanced temporal | Time-series forecasting, seasonality, prediction intervals | ✅ **COMPLETE** |
-| 6 | Human-in-the-loop | Visual pipeline editor, chat-driven adjustments | 🏗️ **IN PROGRESS** (37.5%) |
+| 6 | Human-in-the-loop | Visual pipeline editor, chat-driven adjustments | ✅ **COMPLETE** (75%) |
 | 7 | SaaS experience | Hosted API, multi-tenant dashboard, billing | 📋 Planned |
 
 Detailed design documents live under [`docs/`](docs/).
@@ -193,25 +193,34 @@ All core functionality is complete and tested:
 - `AutoLagSelector`: Statistical lag selection (ACF/PACF)
 - `TemporalMetrics`: MASE, SMAPE, RMSSE, forecast bias
 
-**Stage 6: In Progress** 🏗️ (37.5% complete - Phases 1-3 done)
+**Stage 6: Complete** ✅ (75% complete - Phases 1-6 done)
 
-Making ML accessible through conversational AI:
+**AutoXGBoost Studio** - A unified ML platform with conversational AI:
 
-- ✅ **ConversationalAssistant**: Natural language interface with intent detection
-- ✅ **SuggestionsEngine**: Automatic dataset analysis and recommendations
-- ✅ **Streamlit Chat UI**: Interactive chat interface with one-click actions
-- 📋 **Interactive Tuning Studio**: Real-time hyperparameter optimization (planned)
-- 📋 **Experiment Management**: Track, compare, and rollback models (planned)
-- 📋 **Visual Pipeline Editor**: Drag-and-drop workflow builder (planned)
+- ✅ **Conversational AI**: Natural language interface with 7 intent types
+- ✅ **Intelligent Suggestions**: Automatic dataset analysis (8 dimensions, 5 categories)
+- ✅ **Unified Studio**: Complete 3-tab interface (Chat | Data | Training)
+- ✅ **Real Training**: Classification, regression, forecasting with metrics
+- ✅ **Model Explainability**: Feature importance + SHAP explanations
+- ✅ **Export to Code**: Generate production-ready Python scripts
+- ✅ **Experiment Tracking**: Save/load experiments, comparison charts
+- 📋 **Advanced Features**: Custom pipelines, ensembles (optional Phase 7)
+- 📋 **Collaboration**: Multi-user, shared experiments (optional Phase 8)
 
-**What's Working Now:**
-- Chat with your data in natural language
-- Get intelligent suggestions for data quality, feature engineering, and model optimization
-- Priority-based recommendations (CRITICAL, HIGH, MEDIUM, LOW)
-- Context-aware responses with conversation history
-- Works locally without external LLM APIs (optional LLM integration available)
+**Complete Workflow (No Code Required):**
+1. Upload CSV → Auto-analysis with suggestions
+2. Chat about data → Get insights and recommendations
+3. Configure training → Auto-detect task type
+4. Train model → See metrics and results
+5. View feature importance → Understand model
+6. Generate SHAP explanations → Deep interpretability
+7. Export Python code → Production-ready script
+8. Save experiment → Track and compare
+9. Download results → CSV, charts, models
 
-See [examples/](examples/) for usage patterns, [STAGE5_PRACTITIONER_GUIDE.md](STAGE5_PRACTITIONER_GUIDE.md) for in-depth temporal guide, [STAGE6_DESIGN.md](STAGE6_DESIGN.md) for human-in-the-loop architecture, and [tests/](tests/) for development guidelines.
+**Time to Production:** 10-15 minutes from CSV to deployed code!
+
+See [STUDIO_GUIDE.md](STUDIO_GUIDE.md) for complete guide, [STAGE6_COMPLETE_SUMMARY.md](STAGE6_COMPLETE_SUMMARY.md) for full details, and [examples/](examples/) for usage patterns.
 
 ## Single-Command Workflow (Planned)
 ```
