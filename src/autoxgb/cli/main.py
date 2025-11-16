@@ -395,5 +395,112 @@ def explain(
     console.print("\n[bold green]✨ SHAP analysis completed successfully![/bold green]")
 
 
+@app.command()
+def forecast(
+    data_path: Path = typer.Argument(..., help="Path to training data (CSV/Parquet)"),
+    timestamp_col: str = typer.Argument(..., help="Timestamp column name"),
+    target: str = typer.Argument(..., help="Target column name"),
+    horizon: int = typer.Option(7, help="Forecast horizon (steps ahead)"),
+    frequency: str = typer.Option("D", help="Data frequency (D=daily, H=hourly, W=weekly, M=monthly)"),
+    steps: int = typer.Option(None, help="Number of steps to forecast (default: same as horizon)"),
+    output_dir: Path = typer.Option(Path("./forecasts"), help="Output directory for forecasts"),
+) -> None:
+    """Generate time-series forecasts using Stage 5 temporal features.
+
+    Example:
+        autoxgb forecast sales.csv date sales --horizon 30 --frequency D
+    """
+    console.print(Panel.fit(
+        "[bold]AutoXGBoost Temporal Forecasting[/bold]\n"
+        "[dim]Stage 5: Advanced Temporal Features[/dim]",
+        border_style="blue"
+    ))
+
+    # Load data
+    console.print(f"\n[yellow]📂[/yellow]  Loading data from {data_path}...")
+    try:
+        if data_path.suffix == ".csv":
+            df = pd.read_csv(data_path)
+        elif data_path.suffix == ".parquet":
+            df = pd.read_parquet(data_path)
+        else:
+            console.print(f"[red]✗[/red] Unsupported file format: {data_path.suffix}")
+            console.print("[dim]Supported formats: .csv, .parquet[/dim]")
+            raise typer.Exit(code=1)
+    except Exception as e:
+        console.print(f"[red]✗[/red] Error loading data: {e}")
+        raise typer.Exit(code=1)
+
+    # Validate columns
+    if timestamp_col not in df.columns:
+        console.print(f"[red]✗[/red] Timestamp column '{timestamp_col}' not found")
+        console.print(f"[dim]Available columns: {', '.join(df.columns)}[/dim]")
+        raise typer.Exit(code=1)
+
+    if target not in df.columns:
+        console.print(f"[red]✗[/red] Target column '{target}' not found")
+        console.print(f"[dim]Available columns: {', '.join(df.columns)}[/dim]")
+        raise typer.Exit(code=1)
+
+    console.print(f"[green]✓[/green] Loaded {len(df)} rows")
+
+    # Initialize forecaster
+    console.print(f"\n[yellow]⚙[/yellow]  Initializing temporal forecaster...")
+    console.print(f"[dim]  Horizon: {horizon}, Frequency: {frequency}[/dim]")
+
+    from autoxgb import AutoXGBTrainer
+    import pandas as pd
+
+    trainer = AutoXGBTrainer(task='forecasting')
+
+    # Train
+    console.print("\n[yellow]⚙[/yellow]  Training forecaster with temporal features...")
+    console.print("[dim]This may take a few minutes...[/dim]")
+
+    try:
+        trainer.fit_temporal(
+            data=df,
+            timestamp_col=timestamp_col,
+            target_col=target,
+            horizon=horizon,
+            frequency=frequency
+        )
+    except Exception as e:
+        console.print(f"\n[red]✗[/red] Error during training: {e}")
+        raise typer.Exit(code=1)
+
+    console.print("\n[green]✓[/green] Training complete!")
+
+    # Generate forecast
+    forecast_steps = steps if steps is not None else horizon
+    console.print(f"\n[yellow]📈[/yellow]  Generating {forecast_steps}-step forecast...")
+
+    try:
+        forecast = trainer.predict_temporal(steps=forecast_steps, return_intervals=True)
+    except Exception as e:
+        console.print(f"\n[red]✗[/red] Error generating forecast: {e}")
+        raise typer.Exit(code=1)
+
+    # Save results
+    output_dir.mkdir(parents=True, exist_ok=True)
+    forecast_df = pd.DataFrame({
+        'step': range(1, forecast_steps + 1),
+        'forecast': forecast['point_forecast'],
+        'lower_bound': forecast['lower_bound'],
+        'upper_bound': forecast['upper_bound'],
+    })
+
+    output_file = output_dir / "forecast.csv"
+    forecast_df.to_csv(output_file, index=False)
+
+    console.print(f"\n[green]✓[/green] Forecast saved to {output_file}")
+    console.print("\n[bold]📊 Forecast Summary:[/bold]")
+    console.print(f"  Mean forecast: {forecast['point_forecast'].mean():.2f}")
+    console.print(f"  Min forecast:  {forecast['point_forecast'].min():.2f}")
+    console.print(f"  Max forecast:  {forecast['point_forecast'].max():.2f}")
+
+    console.print("\n[bold green]✨ Forecasting completed successfully![/bold green]")
+
+
 if __name__ == "__main__":
     app()

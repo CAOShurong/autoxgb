@@ -1,7 +1,7 @@
 [tool.poetry]
 name = "autoxgb"
-version = "0.4.0"
-description = "Automated XGBoost training with governance, explainability, continuous operations, and domain templates"
+version = "0.5.0"
+description = "Automated XGBoost training with governance, explainability, MLOps, domain templates, and advanced temporal forecasting"
 authors = ["Dipankar <dipankar@example.com>"]
 readme = "README.md"
 license = "MIT"
@@ -54,6 +54,10 @@ scipy = "^1.11.0"
 
 # Stage 3: Continuous Operations
 requests = "^2.31.0"
+
+# Stage 5: Advanced Temporal
+statsmodels = "^0.14.0"
+holidays = "^0.35"
 
 [tool.poetry.group.dev.dependencies]
 # Testing

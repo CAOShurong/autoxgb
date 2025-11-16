@@ -1,0 +1,264 @@
+"""Tests for AutoLagSelector."""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from autoxgb.temporal.lags import AutoLagSelector
+
+
+@pytest.fixture
+def simple_series():
+    """Create a simple time-series for testing."""
+    np.random.seed(42)
+    return pd.Series(np.random.randn(100))
+
+
+@pytest.fixture
+def seasonal_series():
+    """Create a seasonal time-series."""
+    np.random.seed(42)
+    t = np.arange(200)
+    # Weekly seasonality + trend + noise
+    seasonal = 10 * np.sin(2 * np.pi * t / 7)
+    trend = 0.1 * t
+    noise = np.random.randn(200) * 2
+    return pd.Series(seasonal + trend + noise)
+
+
+@pytest.fixture
+def ar_series():
+    """Create an AR(2) process."""
+    np.random.seed(42)
+    n = 150
+    y = np.zeros(n)
+    y[0] = np.random.randn()
+    y[1] = np.random.randn()
+    for i in range(2, n):
+        y[i] = 0.6 * y[i-1] + 0.3 * y[i-2] + np.random.randn() * 0.5
+    return pd.Series(y)
+
+
+class TestAutoLagSelector:
+    """Test AutoLagSelector functionality."""
+
+    def test_initialization_default(self):
+        """Test default initialization."""
+        selector = AutoLagSelector()
+        assert selector.max_lags == 30
+        assert selector.method == "auto"
+        assert selector.seasonal_period is None
+        assert selector.significance_level == 0.05
+        assert not selector.is_fitted_
+
+    def test_initialization_custom(self):
+        """Test custom initialization."""
+        selector = AutoLagSelector(
+            max_lags=20,
+            method="acf",
+            seasonal_period=7,
+            significance_level=0.01
+        )
+        assert selector.max_lags == 20
+        assert selector.method == "acf"
+        assert selector.seasonal_period == 7
+        assert selector.significance_level == 0.01
+
+    def test_invalid_method(self):
+        """Test invalid method raises error."""
+        with pytest.raises(ValueError, match="method must be one of"):
+            AutoLagSelector(method="invalid")
+
+    def test_fit_simple_series(self, simple_series):
+        """Test fitting on simple series."""
+        selector = AutoLagSelector(max_lags=10)
+        selector.fit(simple_series)
+
+        assert selector.is_fitted_
+        assert isinstance(selector.selected_lags_, list)
+        assert len(selector.selected_lags_) > 0
+        assert all(isinstance(lag, int) for lag in selector.selected_lags_)
+        assert all(lag > 0 for lag in selector.selected_lags_)
+        assert all(lag <= selector.max_lags for lag in selector.selected_lags_)
+
+    def test_fit_seasonal_series(self, seasonal_series):
+        """Test fitting on seasonal series."""
+        selector = AutoLagSelector(max_lags=20, seasonal_period=7)
+        selector.fit(seasonal_series)
+
+        assert selector.is_fitted_
+        # Should detect lag 7 or nearby
+        assert any(6 <= lag <= 8 for lag in selector.selected_lags_)
+
+    def test_fit_ar_series(self, ar_series):
+        """Test fitting on AR(2) series."""
+        selector = AutoLagSelector(max_lags=10, method="pacf")
+        selector.fit(ar_series)
+
+        assert selector.is_fitted_
+        # Should detect lags 1 and 2
+        assert 1 in selector.selected_lags_
+        assert 2 in selector.selected_lags_
+
+    def test_method_acf(self, seasonal_series):
+        """Test ACF-based lag selection."""
+        selector = AutoLagSelector(max_lags=15, method="acf")
+        selector.fit(seasonal_series)
+
+        assert selector.is_fitted_
+        assert len(selector.selected_lags_) > 0
+
+    def test_method_pacf(self, ar_series):
+        """Test PACF-based lag selection."""
+        selector = AutoLagSelector(max_lags=10, method="pacf")
+        selector.fit(ar_series)
+
+        assert selector.is_fitted_
+        assert len(selector.selected_lags_) > 0
+
+    def test_method_both(self, seasonal_series):
+        """Test combined ACF+PACF lag selection."""
+        selector = AutoLagSelector(max_lags=15, method="both")
+        selector.fit(seasonal_series)
+
+        assert selector.is_fitted_
+        assert len(selector.selected_lags_) > 0
+
+    def test_transform_with_dataframe(self, simple_series):
+        """Test transform on DataFrame."""
+        selector = AutoLagSelector(max_lags=5)
+        selector.fit(simple_series)
+
+        df = pd.DataFrame({"value": simple_series})
+        df_transformed = selector.transform(df, target_col="value")
+
+        # Check lag columns added
+        for lag in selector.selected_lags_:
+            assert f"value_lag_{lag}" in df_transformed.columns
+
+        # Check lag values are correct
+        if 1 in selector.selected_lags_:
+            expected = simple_series.shift(1)
+            actual = df_transformed["value_lag_1"]
+            pd.testing.assert_series_equal(
+                expected.reset_index(drop=True),
+                actual.reset_index(drop=True),
+                check_names=False
+            )
+
+    def test_transform_without_fit_raises_error(self):
+        """Test transform without fit raises error."""
+        selector = AutoLagSelector()
+        df = pd.DataFrame({"value": [1, 2, 3]})
+
+        with pytest.raises(ValueError, match="not fitted"):
+            selector.transform(df, target_col="value")
+
+    def test_fit_transform(self, simple_series):
+        """Test fit_transform convenience method."""
+        selector = AutoLagSelector(max_lags=5)
+        df = pd.DataFrame({"value": simple_series})
+
+        df_transformed = selector.fit_transform(df, target_col="value")
+
+        assert selector.is_fitted_
+        assert len(selector.selected_lags_) > 0
+        for lag in selector.selected_lags_:
+            assert f"value_lag_{lag}" in df_transformed.columns
+
+    def test_get_acf_values(self, simple_series):
+        """Test getting ACF values."""
+        selector = AutoLagSelector(max_lags=10)
+        selector.fit(simple_series)
+
+        acf_values = selector.get_acf_values()
+
+        assert isinstance(acf_values, np.ndarray)
+        assert len(acf_values) == selector.max_lags + 1
+        assert acf_values[0] == pytest.approx(1.0)  # ACF at lag 0 is 1
+
+    def test_get_pacf_values(self, simple_series):
+        """Test getting PACF values."""
+        selector = AutoLagSelector(max_lags=10)
+        selector.fit(simple_series)
+
+        pacf_values = selector.get_pacf_values()
+
+        assert isinstance(pacf_values, np.ndarray)
+        assert len(pacf_values) == selector.max_lags + 1
+
+    def test_get_acf_pacf_without_fit_raises_error(self):
+        """Test getting ACF/PACF without fit raises error."""
+        selector = AutoLagSelector()
+
+        with pytest.raises(ValueError, match="not fitted"):
+            selector.get_acf_values()
+
+        with pytest.raises(ValueError, match="not fitted"):
+            selector.get_pacf_values()
+
+    def test_min_lags_constraint(self, simple_series):
+        """Test minimum lags constraint."""
+        selector = AutoLagSelector(max_lags=3, min_lags=2)
+        selector.fit(simple_series)
+
+        # Should have at least min_lags selected
+        assert len(selector.selected_lags_) >= 2
+
+    def test_numpy_array_input(self):
+        """Test fitting with numpy array."""
+        np.random.seed(42)
+        data = np.random.randn(100)
+
+        selector = AutoLagSelector(max_lags=5)
+        selector.fit(data)
+
+        assert selector.is_fitted_
+        assert len(selector.selected_lags_) > 0
+
+    def test_seasonal_lags_included(self, seasonal_series):
+        """Test seasonal lags are included when seasonal_period specified."""
+        selector = AutoLagSelector(
+            max_lags=20,
+            seasonal_period=7,
+            include_seasonal_lags=True
+        )
+        selector.fit(seasonal_series)
+
+        # Should include lag 7 (seasonal period)
+        assert 7 in selector.selected_lags_
+
+    def test_short_series_handling(self):
+        """Test handling of short time-series."""
+        short_series = pd.Series(np.random.randn(10))
+
+        selector = AutoLagSelector(max_lags=20)
+        selector.fit(short_series)
+
+        # Should adjust max_lags for short series
+        assert all(lag < len(short_series) for lag in selector.selected_lags_)
+
+    def test_constant_series(self):
+        """Test handling of constant series."""
+        constant_series = pd.Series(np.ones(100))
+
+        selector = AutoLagSelector(max_lags=10)
+        selector.fit(constant_series)
+
+        # Should handle gracefully (may return empty or default lags)
+        assert selector.is_fitted_
+        assert isinstance(selector.selected_lags_, list)
+
+    def test_lags_are_sorted(self, simple_series):
+        """Test that selected lags are sorted."""
+        selector = AutoLagSelector(max_lags=15)
+        selector.fit(simple_series)
+
+        assert selector.selected_lags_ == sorted(selector.selected_lags_)
+
+    def test_no_duplicate_lags(self, simple_series):
+        """Test that selected lags have no duplicates."""
+        selector = AutoLagSelector(max_lags=15, method="both")
+        selector.fit(simple_series)
+
+        assert len(selector.selected_lags_) == len(set(selector.selected_lags_))

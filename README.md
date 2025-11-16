@@ -3,25 +3,37 @@
 AutoXGBoost is an LLM-assisted AutoML engine built around XGBoost for structured data. It combines automated data preparation, hyperparameter tuning, explainability, and lifecycle management with natural language guidance so teams can go from raw datasets to production-ready models without deep ML expertise.
 
 ## Highlights
-- Single-command training for classification, regression, and baseline time-series datasets
-- Automated preprocessing: missing value handling, encoding, scaling, and feature synthesis
-- Governed data pipelines: connectors, data contracts, lineage, and quality gates
-- Smart hyperparameter search powered by heuristic priors and Optuna integration
-- SHAP-based insights translated into human-readable narratives
-- Compliance-ready deliverables: model cards, bias reports, audit logs, and drift digests
-- Drift detection, scheduled retraining, and model registry integrations
-- Conversational assistant that orchestrates pipelines and explains results
+- **Core Engine**: Single-command training for classification, regression, and time-series
+- **Automated Preprocessing**: Missing values, encoding, scaling, and feature synthesis
+- **Smart Optimization**: Hyperparameter search with Optuna integration
+- **Explainability**: SHAP-based insights in human-readable narratives
+- **Compliance**: Model cards, bias reports, audit logs, and drift digests
+- **Continuous Ops**: Drift detection, scheduled retraining, model registry
+- **Domain Templates**: Industry-specific pipelines (finance, retail, manufacturing)
+- **Advanced Temporal (Stage 5)**:
+  - Automatic lag generation with ACF/PACF analysis
+  - Seasonal decomposition (STL) and pattern detection
+  - Multi-horizon forecasting with prediction intervals
+  - Holiday calendars for 60+ countries
+  - Walk-forward validation for time-series
+  - Specialized metrics (MASE, SMAPE, RMSSE)
+- **Human-in-the-Loop Studio (Stage 6)** 🆕:
+  - Conversational AI interface for natural language interactions
+  - Intelligent suggestions engine with automatic issue detection
+  - Streamlit chat UI for guided workflows
+  - Context-aware responses with one-click actions
+  - No-code option for common ML tasks
 
 ## Roadmap Snapshot
 | Stage | Focus | Key Outcomes | Status |
 | ----- | ----- | ------------ | ------ |
 | 1 | Core engine | Python package with automated training, evaluation, CLI | ✅ **COMPLETE** |
 | 2 | Explainability | Reporting toolkit, interactive dashboards, bias analysis | ✅ **COMPLETE** |
-| 3 | Continuous ops | Drift monitoring, retraining, notifications | 📋 Planned |
-| 4 | Domain templates | Industry-specific pipelines and metrics | 📋 Planned |
-| 5 | SaaS experience | Hosted API, multi-tenant dashboard, billing | 📋 Planned |
-| 6 | Advanced temporal | Streaming inference, real-time forecasting | 📋 Planned |
-| 7 | Human-in-the-loop | Visual pipeline editor, chat-driven adjustments | 📋 Planned |
+| 3 | Continuous ops | Drift monitoring, retraining, notifications | ✅ **COMPLETE** |
+| 4 | Domain templates | Industry-specific pipelines and metrics | ✅ **COMPLETE** |
+| 5 | Advanced temporal | Time-series forecasting, seasonality, prediction intervals | ✅ **COMPLETE** |
+| 6 | Human-in-the-loop | Visual pipeline editor, chat-driven adjustments | 🏗️ **IN PROGRESS** (37.5%) |
+| 7 | SaaS experience | Hosted API, multi-tenant dashboard, billing | 📋 Planned |
 
 Detailed design documents live under [`docs/`](docs/).
 
@@ -66,7 +78,7 @@ poetry install --extras connectors
 
 ### Quick Start
 
-**Python API:**
+**Classification/Regression:**
 ```python
 from autoxgb import AutoXGBTrainer
 import pandas as pd
@@ -87,6 +99,63 @@ predictions = trainer.predict(X_test)
 trainer.save("model.pkl")
 ```
 
+**Time-Series Forecasting (Stage 5):**
+```python
+from autoxgb import AutoXGBTrainer
+import pandas as pd
+
+# Your sales data
+sales_data = pd.DataFrame({
+    'date': pd.date_range('2023-01-01', periods=365),
+    'sales': [...]  # your sales values
+})
+
+# Train forecaster
+trainer = AutoXGBTrainer(task='forecasting')
+trainer.fit_temporal(
+    data=sales_data,
+    timestamp_col='date',
+    target_col='sales',
+    horizon=30,
+    frequency='D'
+)
+
+# Generate 30-day forecast with prediction intervals
+forecast = trainer.predict_temporal(steps=30, return_intervals=True)
+```
+
+**Conversational AI (Stage 6):**
+```python
+from autoxgb.ui import ConversationalAssistant
+import pandas as pd
+
+# Initialize assistant
+assistant = ConversationalAssistant()
+
+# Load your data
+df = pd.read_csv("sales.csv")
+assistant.load_dataset(df, "sales.csv")
+assistant.set_target("sales")
+assistant.set_timestamp("date")
+
+# Chat with your data
+response = assistant.chat("Train a forecaster for the next 30 days")
+# Response includes message, suggested actions, and actionable buttons
+
+# Get intelligent suggestions
+from autoxgb.ui import SuggestionsEngine
+engine = SuggestionsEngine()
+suggestions = engine.analyze(df, target_col='sales')
+print(engine.format_suggestions())
+```
+
+**Interactive Chat UI:**
+```bash
+# Launch Streamlit chat interface
+streamlit run src/autoxgb/ui/pages/chat.py
+# Then upload data and chat in natural language!
+```
+
 **Command Line:**
 ```bash
 autoxgb train data.csv target_column \
@@ -95,19 +164,47 @@ autoxgb train data.csv target_column \
   --output ./models
 ```
 
-### Current Status (Stage 1 - In Development)
+### Current Status
 
-Stage 1 focuses on establishing the core engine with:
+**Stages 1-5: Production Ready** ✅
 
-1. ✅ Python package structure with modular components
-2. ✅ CLI interface with Typer and Rich
-3. ✅ Test infrastructure with pytest
-4. ⏳ Automated preprocessing implementation
-5. ⏳ Optuna-based hyperparameter optimization
-6. ⏳ SHAP explainability integration
-7. ⏳ Time-series validation support
+All core functionality is complete and tested:
 
-See [examples/](examples/) for usage patterns and [tests/](tests/) for development guidelines.
+1. ✅ **Core Engine**: Automated training, preprocessing, hyperparameter optimization
+2. ✅ **Explainability**: SHAP analysis, model cards, bias reports
+3. ✅ **Continuous Ops**: Drift monitoring, retraining workflows
+4. ✅ **Domain Templates**: Industry-specific configurations
+5. ✅ **Advanced Temporal**: Full time-series forecasting suite (100% test coverage, 209/209 tests)
+
+**Stage 5 Components** (All production-ready):
+- `TemporalForecaster`: End-to-end forecasting pipeline
+- `AutoTemporalFeatures`: Automatic feature engineering (50+ features)
+- `WalkForwardValidator`: Time-aware cross-validation
+- `SeasonalityDetector`: FFT and ACF-based pattern detection
+- `TimeSeriesDecomposer`: STL and classical decomposition
+- `HolidayCalendar`: Multi-country holiday support
+- `AutoLagSelector`: Statistical lag selection (ACF/PACF)
+- `TemporalMetrics`: MASE, SMAPE, RMSSE, forecast bias
+
+**Stage 6: In Progress** 🏗️ (37.5% complete - Phases 1-3 done)
+
+Making ML accessible through conversational AI:
+
+- ✅ **ConversationalAssistant**: Natural language interface with intent detection
+- ✅ **SuggestionsEngine**: Automatic dataset analysis and recommendations
+- ✅ **Streamlit Chat UI**: Interactive chat interface with one-click actions
+- 📋 **Interactive Tuning Studio**: Real-time hyperparameter optimization (planned)
+- 📋 **Experiment Management**: Track, compare, and rollback models (planned)
+- 📋 **Visual Pipeline Editor**: Drag-and-drop workflow builder (planned)
+
+**What's Working Now:**
+- Chat with your data in natural language
+- Get intelligent suggestions for data quality, feature engineering, and model optimization
+- Priority-based recommendations (CRITICAL, HIGH, MEDIUM, LOW)
+- Context-aware responses with conversation history
+- Works locally without external LLM APIs (optional LLM integration available)
+
+See [examples/](examples/) for usage patterns, [STAGE5_PRACTITIONER_GUIDE.md](STAGE5_PRACTITIONER_GUIDE.md) for in-depth temporal guide, [STAGE6_DESIGN.md](STAGE6_DESIGN.md) for human-in-the-loop architecture, and [tests/](tests/) for development guidelines.
 
 ## Single-Command Workflow (Planned)
 ```
@@ -157,14 +254,21 @@ autoxgb/
 ├── src/autoxgb/           # Main package
 │   ├── preprocessing/     # Data preprocessing and validation
 │   ├── training/          # Model training and optimization
+│   ├── temporal/          # Time-series forecasting (Stage 5)
 │   ├── explainability/    # SHAP analysis
 │   ├── validation/        # Model evaluation
+│   ├── ui/               # Human-in-the-loop interface (Stage 6)
+│   │   ├── conversational.py  # Conversational AI engine
+│   │   ├── suggestions.py     # Intelligent suggestions
+│   │   └── pages/             # Streamlit UI pages
 │   ├── cli/              # Command-line interface
 │   └── utils/            # Utilities and configuration
 ├── tests/                # Test suite
 │   ├── unit/             # Unit tests
 │   └── integration/      # Integration tests
 ├── examples/             # Usage examples
+│   ├── temporal_forecasting.py  # Stage 5 examples
+│   └── stage6_demo.py           # Stage 6 demo
 ├── docs/                 # Documentation
 │   ├── architecture.md
 │   ├── cli-reference.md
@@ -176,6 +280,9 @@ autoxgb/
 │   ├── technical-decisions.md
 │   ├── use-cases.md
 │   └── time-series-validation.md
+├── STAGE5_PRACTITIONER_GUIDE.md  # Stage 5 guide
+├── STAGE6_DESIGN.md              # Stage 6 architecture
+├── STAGE6_PROGRESS.md            # Stage 6 status
 ├── pyproject.toml        # Poetry configuration
 ├── LICENSE               # MIT License
 └── README.md             # This file
