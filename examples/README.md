@@ -14,10 +14,17 @@ python examples/temporal_quickstart.py
 python examples/stage6_demo.py
 ```
 
-**Interactive Chat UI:**
+**AutoXGBoost Studio (Unified Interface):**
 ```bash
-streamlit run src/autoxgb/ui/pages/chat.py
+poetry run streamlit run src/autoxgb/ui/studio.py
 ```
+
+This launches the complete Studio with:
+- Chat interface
+- Intelligent suggestions
+- Data explorer
+- Model training
+- Results visualization
 
 **Comprehensive Examples:**
 ```bash

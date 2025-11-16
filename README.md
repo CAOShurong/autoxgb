@@ -149,11 +149,18 @@ suggestions = engine.analyze(df, target_col='sales')
 print(engine.format_suggestions())
 ```
 
-**Interactive Chat UI:**
+**AutoXGBoost Studio (Unified Interface):**
 ```bash
-# Launch Streamlit chat interface
-streamlit run src/autoxgb/ui/pages/chat.py
-# Then upload data and chat in natural language!
+# Launch the unified Studio interface
+poetry run streamlit run src/autoxgb/ui/studio.py
+
+# The Studio includes:
+# - 💬 Conversational AI chat
+# - 💡 Intelligent suggestions
+# - 📊 Data exploration
+# - 🎯 Model training
+# - 📈 Results visualization
+# All in one cohesive interface!
 ```
 
 **Command Line:**

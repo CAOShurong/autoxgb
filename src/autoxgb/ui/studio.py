@@ -1,0 +1,454 @@
+"""AutoXGBoost Studio - Unified Interactive ML Interface.
+
+A comprehensive Streamlit application that combines conversational AI,
+intelligent suggestions, data exploration, model training, and results
+visualization into one cohesive interface.
+"""
+
+import streamlit as st
+import pandas as pd
+import numpy as np
+from pathlib import Path
+from typing import Optional
+
+from autoxgb.ui.conversational import ConversationalAssistant, Intent
+from autoxgb.ui.suggestions import SuggestionsEngine, Priority, SuggestionType
+
+
+def initialize_session_state():
+    """Initialize all session state variables."""
+    if 'assistant' not in st.session_state:
+        st.session_state.assistant = ConversationalAssistant(llm_provider="local")
+
+    if 'suggestions_engine' not in st.session_state:
+        st.session_state.suggestions_engine = SuggestionsEngine()
+
+    if 'messages' not in st.session_state:
+        st.session_state.messages = []
+        # Add welcome message
+        st.session_state.messages.append({
+            'role': 'assistant',
+            'content': """👋 Welcome to **AutoXGBoost Studio**!
+
+I'm your AI assistant for building ML models. I can help you:
+- 📊 Analyze and explore your data
+- 🎯 Train classification, regression, and forecasting models
+- 💡 Get intelligent suggestions for improvements
+- 📈 Generate forecasts with confidence intervals
+- 🔍 Explain model predictions
+
+Upload a dataset to get started, or ask me anything!""",
+            'actions': []
+        })
+
+    if 'suggestions' not in st.session_state:
+        st.session_state.suggestions = []
+
+    if 'dataset' not in st.session_state:
+        st.session_state.dataset = None
+
+    if 'dataset_name' not in st.session_state:
+        st.session_state.dataset_name = None
+
+    if 'trained_model' not in st.session_state:
+        st.session_state.trained_model = None
+
+    if 'training_results' not in st.session_state:
+        st.session_state.training_results = None
+
+
+def render_header():
+    """Render the Studio header."""
+    st.set_page_config(
+        page_title="AutoXGBoost Studio",
+        page_icon="🚀",
+        layout="wide",
+        initial_sidebar_state="expanded"
+    )
+
+    st.title("🚀 AutoXGBoost Studio")
+    st.markdown("**Human-in-the-Loop Machine Learning Platform**")
+    st.markdown("---")
+
+
+def render_sidebar():
+    """Render the sidebar with data upload and settings."""
+    with st.sidebar:
+        st.header("📁 Data")
+
+        # File upload
+        uploaded_file = st.file_uploader(
+            "Upload Dataset",
+            type=['csv', 'parquet'],
+            help="Upload a CSV or Parquet file"
+        )
+
+        if uploaded_file is not None:
+            try:
+                # Load data
+                if uploaded_file.name.endswith('.csv'):
+                    df = pd.read_csv(uploaded_file)
+                else:
+                    df = pd.read_parquet(uploaded_file)
+
+                # Update session state
+                st.session_state.dataset = df
+                st.session_state.dataset_name = uploaded_file.name
+                st.session_state.assistant.load_dataset(df, uploaded_file.name)
+
+                st.success(f"✅ Loaded {len(df):,} rows × {len(df.columns)} columns")
+
+                # Analyze dataset for suggestions
+                with st.spinner("Analyzing dataset..."):
+                    st.session_state.suggestions = st.session_state.suggestions_engine.analyze(
+                        df,
+                        target_col=st.session_state.assistant.context.target_column
+                    )
+
+            except Exception as e:
+                st.error(f"❌ Error loading file: {e}")
+
+        # Dataset info
+        if st.session_state.dataset is not None:
+            st.markdown("---")
+            st.subheader("📊 Dataset Info")
+
+            df = st.session_state.dataset
+            st.info(f"**File:** {st.session_state.dataset_name}")
+            st.metric("Rows", f"{len(df):,}")
+            st.metric("Columns", len(df.columns))
+            st.metric("Memory", f"{df.memory_usage(deep=True).sum() / 1024**2:.2f} MB")
+
+            # Column selection
+            st.markdown("---")
+            st.subheader("🎯 Configuration")
+
+            target = st.selectbox(
+                "Target Column",
+                options=[None] + list(df.columns),
+                help="Column to predict"
+            )
+            if target:
+                st.session_state.assistant.set_target(target)
+                # Re-analyze with target
+                st.session_state.suggestions = st.session_state.suggestions_engine.analyze(df, target_col=target)
+
+            timestamp = st.selectbox(
+                "Timestamp Column (optional)",
+                options=[None] + list(df.columns),
+                help="For time-series forecasting"
+            )
+            if timestamp:
+                st.session_state.assistant.set_timestamp(timestamp)
+
+            # Quick stats
+            if st.button("📈 Show Statistics"):
+                st.session_state.show_stats = True
+
+        # Settings
+        st.markdown("---")
+        st.subheader("⚙️ Settings")
+
+        st.session_state.show_suggestions = st.checkbox("Show Suggestions", value=True)
+        st.session_state.auto_analyze = st.checkbox("Auto-analyze uploads", value=True)
+        st.session_state.show_chat = st.checkbox("Show Chat", value=True)
+
+
+def render_suggestions_panel():
+    """Render the suggestions panel."""
+    if not st.session_state.get('show_suggestions', True):
+        return
+
+    if not st.session_state.suggestions:
+        return
+
+    st.subheader("💡 Intelligent Suggestions")
+
+    # Summary
+    total = len(st.session_state.suggestions)
+    critical = len([s for s in st.session_state.suggestions if s.priority == Priority.CRITICAL])
+    high = len([s for s in st.session_state.suggestions if s.priority == Priority.HIGH])
+
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Total Suggestions", total)
+    col2.metric("Critical", critical, delta_color="inverse")
+    col3.metric("High Priority", high, delta_color="inverse")
+
+    # Filters
+    filter_col1, filter_col2 = st.columns(2)
+
+    with filter_col1:
+        priority_filter = st.multiselect(
+            "Priority",
+            options=[p.value for p in Priority],
+            default=[Priority.CRITICAL.value, Priority.HIGH.value]
+        )
+
+    with filter_col2:
+        type_filter = st.multiselect(
+            "Type",
+            options=[t.value for t in SuggestionType],
+            default=[t.value for t in SuggestionType]
+        )
+
+    # Filter suggestions
+    filtered = [
+        s for s in st.session_state.suggestions
+        if s.priority.value in priority_filter and s.type.value in type_filter
+    ]
+
+    # Display suggestions
+    if filtered:
+        for sug in filtered:
+            priority_icon = {
+                Priority.CRITICAL: "🔴",
+                Priority.HIGH: "🟠",
+                Priority.MEDIUM: "🟡",
+                Priority.LOW: "🔵"
+            }[sug.priority]
+
+            type_icon = {
+                SuggestionType.MISSING_FEATURES: "🔍",
+                SuggestionType.DATA_QUALITY: "⚠️",
+                SuggestionType.FEATURE_ENGINEERING: "🛠️",
+                SuggestionType.MODEL_OPTIMIZATION: "🎯",
+                SuggestionType.BEST_PRACTICE: "✨"
+            }[sug.type]
+
+            with st.expander(f"{priority_icon} {type_icon} {sug.title}", expanded=(sug.priority == Priority.CRITICAL)):
+                st.markdown(f"**{sug.description}**")
+                st.info(f"💡 Impact: {sug.impact}")
+
+                if sug.action:
+                    if st.button(f"Apply Fix", key=f"fix_{sug.id}"):
+                        st.success("✅ Applied suggestion (implementation pending)")
+    else:
+        st.success("✅ No issues found matching your filters!")
+
+
+def render_chat_panel():
+    """Render the chat interface panel."""
+    if not st.session_state.get('show_chat', True):
+        return
+
+    st.subheader("💬 Chat with Your Data")
+
+    # Display chat history
+    chat_container = st.container()
+    with chat_container:
+        for message in st.session_state.messages:
+            with st.chat_message(message['role']):
+                st.markdown(message['content'])
+
+                # Show action buttons
+                if message.get('actions'):
+                    cols = st.columns(len(message['actions']))
+                    for i, action in enumerate(message['actions']):
+                        with cols[i]:
+                            if st.button(action['label'], key=f"action_{message.get('msg_id', id(message))}_{i}"):
+                                handle_action(action)
+
+                # Show data if present
+                if message.get('data') is not None:
+                    st.dataframe(message['data'], use_container_width=True)
+
+    # Chat input
+    if prompt := st.chat_input("Ask me anything about your data..."):
+        # Add user message
+        st.session_state.messages.append({
+            'role': 'user',
+            'content': prompt,
+            'msg_id': len(st.session_state.messages)
+        })
+
+        # Get assistant response
+        with st.spinner("Thinking..."):
+            response = st.session_state.assistant.chat(prompt)
+
+        # Add assistant response
+        st.session_state.messages.append({
+            'role': 'assistant',
+            'content': response['message'],
+            'actions': response.get('actions', []),
+            'data': response.get('data'),
+            'msg_id': len(st.session_state.messages)
+        })
+
+        st.rerun()
+
+
+def handle_action(action):
+    """Handle action button clicks."""
+    action_type = action.get('type', '')
+
+    if action_type == 'show_stats':
+        if st.session_state.dataset is not None:
+            st.session_state.show_stats_modal = True
+
+    elif action_type == 'train':
+        st.info("🎯 Training model... (implementation pending)")
+        # TODO: Implement actual training
+
+    elif action_type == 'generate_forecast':
+        st.info("📈 Generating forecast... (implementation pending)")
+        # TODO: Implement forecasting
+
+    else:
+        st.info(f"Action '{action_type}' clicked (implementation pending)")
+
+
+def render_data_panel():
+    """Render data exploration panel."""
+    if st.session_state.dataset is None:
+        st.info("👈 Upload a dataset to get started")
+        return
+
+    df = st.session_state.dataset
+
+    tab1, tab2, tab3 = st.tabs(["📊 Preview", "📈 Statistics", "🔍 Columns"])
+
+    with tab1:
+        st.subheader("Data Preview")
+
+        # Rows to display
+        n_rows = st.slider("Rows to display", 5, min(100, len(df)), 10)
+        st.dataframe(df.head(n_rows), use_container_width=True)
+
+    with tab2:
+        st.subheader("Statistical Summary")
+
+        # Numeric stats
+        st.markdown("**Numeric Columns**")
+        numeric_df = df.select_dtypes(include=[np.number])
+        if len(numeric_df.columns) > 0:
+            st.dataframe(numeric_df.describe(), use_container_width=True)
+        else:
+            st.info("No numeric columns found")
+
+        # Categorical stats
+        st.markdown("**Categorical Columns**")
+        cat_df = df.select_dtypes(include=['object', 'category'])
+        if len(cat_df.columns) > 0:
+            for col in cat_df.columns[:5]:  # Limit to first 5
+                st.markdown(f"**{col}**")
+                st.write(df[col].value_counts().head(10))
+        else:
+            st.info("No categorical columns found")
+
+    with tab3:
+        st.subheader("Column Information")
+
+        col_info = pd.DataFrame({
+            'Column': df.columns,
+            'Type': df.dtypes.astype(str),
+            'Non-Null': df.count(),
+            'Null': df.isnull().sum(),
+            'Null %': (df.isnull().sum() / len(df) * 100).round(2),
+            'Unique': df.nunique()
+        })
+
+        st.dataframe(col_info, use_container_width=True)
+
+
+def render_training_panel():
+    """Render model training panel."""
+    st.subheader("🎯 Model Training")
+
+    if st.session_state.dataset is None:
+        st.info("Upload a dataset first")
+        return
+
+    context = st.session_state.assistant.context
+
+    if not context.target_column:
+        st.warning("⚠️ Please select a target column in the sidebar")
+        return
+
+    # Task selection
+    task = st.radio(
+        "Task Type",
+        options=["Auto-detect", "Classification", "Regression", "Forecasting"],
+        horizontal=True
+    )
+
+    # Training settings
+    with st.expander("⚙️ Training Settings", expanded=True):
+        col1, col2 = st.columns(2)
+
+        with col1:
+            n_trials = st.slider("Optimization Trials", 10, 200, 50)
+            test_size = st.slider("Test Size", 0.1, 0.4, 0.2)
+
+        with col2:
+            if task == "Forecasting":
+                horizon = st.number_input("Forecast Horizon", 1, 365, 30)
+                frequency = st.selectbox("Frequency", ["D", "W", "M", "H"])
+            else:
+                cross_val = st.checkbox("Cross-validation", value=True)
+                cv_folds = st.slider("CV Folds", 3, 10, 5) if cross_val else 5
+
+    # Train button
+    if st.button("🚀 Start Training", type="primary"):
+        with st.spinner("Training model..."):
+            # TODO: Implement actual training
+            st.success("✅ Model training complete! (implementation pending)")
+            st.info("This will integrate with AutoXGBTrainer in the next phase")
+
+
+def render_results_panel():
+    """Render results and visualization panel."""
+    st.subheader("📊 Results & Visualizations")
+
+    if st.session_state.trained_model is None:
+        st.info("Train a model to see results")
+        return
+
+    # TODO: Implement results display
+    st.info("Results visualization coming soon")
+
+
+def main():
+    """Main Studio application."""
+    initialize_session_state()
+    render_header()
+    render_sidebar()
+
+    # Main content area with tabs
+    tab1, tab2, tab3 = st.tabs([
+        "💬 Chat & Suggestions",
+        "📊 Data Explorer",
+        "🎯 Training & Results"
+    ])
+
+    with tab1:
+        col1, col2 = st.columns([2, 1])
+
+        with col1:
+            render_chat_panel()
+
+        with col2:
+            render_suggestions_panel()
+
+    with tab2:
+        render_data_panel()
+
+    with tab3:
+        train_col, results_col = st.columns([1, 1])
+
+        with train_col:
+            render_training_panel()
+
+        with results_col:
+            render_results_panel()
+
+    # Footer
+    st.markdown("---")
+    st.markdown(
+        "**AutoXGBoost Studio** | Stage 6: Human-in-the-Loop ML | "
+        "[Documentation](https://github.com/yourusername/autoxgb) | "
+        "Built with ❤️ and Claude Code"
+    )
+
+
+if __name__ == "__main__":
+    main()
