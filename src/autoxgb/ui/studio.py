@@ -13,6 +13,7 @@ from typing import Optional
 
 from autoxgb.ui.conversational import ConversationalAssistant, Intent
 from autoxgb.ui.suggestions import SuggestionsEngine, Priority, SuggestionType
+from autoxgb import AutoXGBTrainer
 
 
 def initialize_session_state():
@@ -55,6 +56,12 @@ Upload a dataset to get started, or ask me anything!""",
 
     if 'training_results' not in st.session_state:
         st.session_state.training_results = None
+
+    if 'training_history' not in st.session_state:
+        st.session_state.training_history = []
+
+    if 'current_forecast' not in st.session_state:
+        st.session_state.current_forecast = None
 
 
 def render_header():
@@ -389,10 +396,154 @@ def render_training_panel():
 
     # Train button
     if st.button("🚀 Start Training", type="primary"):
-        with st.spinner("Training model..."):
-            # TODO: Implement actual training
-            st.success("✅ Model training complete! (implementation pending)")
-            st.info("This will integrate with AutoXGBTrainer in the next phase")
+        # Validate inputs
+        if st.session_state.dataset is None:
+            st.error("❌ No dataset loaded")
+            return
+
+        if not context.target_column:
+            st.error("❌ Please select a target column")
+            return
+
+        try:
+            df = st.session_state.dataset
+            target_col = context.target_column
+
+            # Determine actual task
+            if task == "Auto-detect":
+                # Simple heuristic: if unique values < 20, it's classification
+                n_unique = df[target_col].nunique()
+                if n_unique <= 20:
+                    actual_task = "classification"
+                else:
+                    actual_task = "regression"
+            else:
+                actual_task = task.lower()
+
+            # Show training configuration
+            st.info(f"""
+            **Training Configuration:**
+            - Task: {actual_task}
+            - Target: {target_col}
+            - Rows: {len(df):,}
+            - Features: {len(df.columns) - 1}
+            - Trials: {n_trials}
+            """)
+
+            # Forecasting task
+            if actual_task == "forecasting":
+                if not context.timestamp_column:
+                    st.error("❌ Please select a timestamp column for forecasting")
+                    return
+
+                with st.spinner(f"Training forecaster with {n_trials} trials..."):
+                    trainer = AutoXGBTrainer(task='forecasting')
+
+                    # Fit temporal model
+                    trainer.fit_temporal(
+                        data=df,
+                        timestamp_col=context.timestamp_column,
+                        target_col=target_col,
+                        horizon=horizon,
+                        frequency=frequency
+                    )
+
+                    # Generate forecast
+                    forecast = trainer.predict_temporal(
+                        steps=horizon,
+                        return_intervals=True
+                    )
+
+                    # Store results
+                    st.session_state.trained_model = trainer
+                    st.session_state.current_forecast = forecast
+                    st.session_state.training_results = {
+                        'task': 'forecasting',
+                        'target': target_col,
+                        'timestamp': context.timestamp_column,
+                        'horizon': horizon,
+                        'frequency': frequency
+                    }
+
+                    # Add to history
+                    st.session_state.training_history.append({
+                        'timestamp': pd.Timestamp.now(),
+                        'task': 'forecasting',
+                        'target': target_col,
+                        'horizon': horizon
+                    })
+
+                    st.success("✅ Forecasting model trained successfully!")
+                    st.balloons()
+
+            # Classification/Regression
+            else:
+                with st.spinner(f"Training {actual_task} model with {n_trials} trials..."):
+                    # Prepare data
+                    X = df.drop(columns=[target_col])
+                    y = df[target_col]
+
+                    # Train model
+                    trainer = AutoXGBTrainer(task=actual_task, n_trials=n_trials)
+                    trainer.fit(X, y)
+
+                    # Get predictions on training data for metrics
+                    predictions = trainer.predict(X)
+
+                    # Calculate metrics
+                    if actual_task == "classification":
+                        from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score
+                        accuracy = accuracy_score(y, predictions)
+                        f1 = f1_score(y, predictions, average='weighted')
+                        precision = precision_score(y, predictions, average='weighted')
+                        recall = recall_score(y, predictions, average='weighted')
+
+                        metrics = {
+                            'accuracy': accuracy,
+                            'f1_score': f1,
+                            'precision': precision,
+                            'recall': recall
+                        }
+                    else:
+                        from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
+                        mse = mean_squared_error(y, predictions)
+                        mae = mean_absolute_error(y, predictions)
+                        r2 = r2_score(y, predictions)
+                        rmse = np.sqrt(mse)
+
+                        metrics = {
+                            'rmse': rmse,
+                            'mae': mae,
+                            'r2_score': r2,
+                            'mse': mse
+                        }
+
+                    # Store results
+                    st.session_state.trained_model = trainer
+                    st.session_state.training_results = {
+                        'task': actual_task,
+                        'target': target_col,
+                        'n_trials': n_trials,
+                        'metrics': metrics,
+                        'predictions': predictions
+                    }
+
+                    # Add to history
+                    st.session_state.training_history.append({
+                        'timestamp': pd.Timestamp.now(),
+                        'task': actual_task,
+                        'target': target_col,
+                        'metrics': metrics
+                    })
+
+                    st.success(f"✅ {actual_task.title()} model trained successfully!")
+                    st.balloons()
+
+        except Exception as e:
+            st.error(f"❌ Training failed: {str(e)}")
+            import traceback
+            with st.expander("Error Details"):
+                st.code(traceback.format_exc())
 
 
 def render_results_panel():
@@ -403,8 +554,178 @@ def render_results_panel():
         st.info("Train a model to see results")
         return
 
-    # TODO: Implement results display
-    st.info("Results visualization coming soon")
+    results = st.session_state.training_results
+    task = results['task']
+
+    # Display metrics
+    st.markdown("### 📈 Performance Metrics")
+
+    if task == 'forecasting':
+        # Forecasting results
+        st.info(f"""
+        **Forecasting Configuration:**
+        - Target: {results['target']}
+        - Timestamp: {results['timestamp']}
+        - Horizon: {results['horizon']} steps
+        - Frequency: {results['frequency']}
+        """)
+
+        # Display forecast
+        if st.session_state.current_forecast is not None:
+            forecast = st.session_state.current_forecast
+
+            st.markdown("### 🔮 Forecast")
+
+            if isinstance(forecast, dict):
+                # Create forecast dataframe
+                forecast_df = pd.DataFrame({
+                    'Point Forecast': forecast['point_forecast'],
+                    'Lower Bound': forecast.get('lower_bound', []),
+                    'Upper Bound': forecast.get('upper_bound', [])
+                })
+
+                # Display table
+                st.dataframe(forecast_df, use_container_width=True)
+
+                # Plot forecast
+                st.markdown("### 📊 Forecast Visualization")
+                st.line_chart(forecast_df)
+
+                # Download button
+                csv = forecast_df.to_csv(index=False)
+                st.download_button(
+                    label="📥 Download Forecast CSV",
+                    data=csv,
+                    file_name="forecast.csv",
+                    mime="text/csv"
+                )
+            else:
+                st.dataframe(pd.DataFrame({'Forecast': forecast}))
+
+    else:
+        # Classification/Regression metrics
+        metrics = results['metrics']
+
+        # Display metrics in columns
+        if task == 'classification':
+            col1, col2, col3, col4 = st.columns(4)
+            col1.metric("Accuracy", f"{metrics['accuracy']:.4f}")
+            col2.metric("F1 Score", f"{metrics['f1_score']:.4f}")
+            col3.metric("Precision", f"{metrics['precision']:.4f}")
+            col4.metric("Recall", f"{metrics['recall']:.4f}")
+
+        else:  # regression
+            col1, col2, col3 = st.columns(3)
+            col1.metric("RMSE", f"{metrics['rmse']:.4f}")
+            col2.metric("MAE", f"{metrics['mae']:.4f}")
+            col3.metric("R² Score", f"{metrics['r2_score']:.4f}")
+
+        # Predictions preview
+        st.markdown("### 🎯 Predictions Preview")
+        if 'predictions' in results:
+            pred_df = pd.DataFrame({
+                'Actual': st.session_state.dataset[results['target']].values[:10],
+                'Predicted': results['predictions'][:10]
+            })
+            st.dataframe(pred_df, use_container_width=True)
+
+    # Model info
+    st.markdown("### ℹ️ Model Information")
+    trainer = st.session_state.trained_model
+
+    st.info(f"""
+    **Model Details:**
+    - Task: {task.title()}
+    - Target: {results['target']}
+    - Training completed: ✅
+    """)
+
+    # Save model button
+    col1, col2 = st.columns(2)
+    with col1:
+        if st.button("💾 Save Model"):
+            try:
+                model_path = f"model_{task}_{results['target']}.pkl"
+                trainer.save(model_path)
+                st.success(f"✅ Model saved to {model_path}")
+            except Exception as e:
+                st.error(f"❌ Save failed: {e}")
+
+    with col2:
+        if st.button("🔄 Train New Model"):
+            st.session_state.trained_model = None
+            st.session_state.training_results = None
+            st.session_state.current_forecast = None
+            st.rerun()
+
+    # Training history and comparison
+    if st.session_state.training_history:
+        st.markdown("### 📜 Training History")
+
+        history_df = pd.DataFrame(st.session_state.training_history)
+        st.dataframe(history_df, use_container_width=True)
+
+        # Experiment comparison
+        if len(st.session_state.training_history) > 1:
+            st.markdown("### 🔬 Experiment Comparison")
+
+            # Group by task
+            tasks = history_df['task'].unique()
+
+            for task_type in tasks:
+                task_history = history_df[history_df['task'] == task_type]
+
+                if len(task_history) > 1:
+                    st.markdown(f"**{task_type.title()} Models:**")
+
+                    # Compare metrics
+                    if task_type == 'classification' and 'metrics' in task_history.columns:
+                        metrics_list = []
+                        for idx, row in task_history.iterrows():
+                            if 'metrics' in row and isinstance(row['metrics'], dict):
+                                metrics_list.append({
+                                    'Experiment': f"#{idx + 1}",
+                                    'Timestamp': row['timestamp'],
+                                    'Target': row['target'],
+                                    'Accuracy': row['metrics'].get('accuracy', 0),
+                                    'F1 Score': row['metrics'].get('f1_score', 0),
+                                    'Precision': row['metrics'].get('precision', 0),
+                                    'Recall': row['metrics'].get('recall', 0)
+                                })
+
+                        if metrics_list:
+                            comp_df = pd.DataFrame(metrics_list)
+                            st.dataframe(comp_df, use_container_width=True)
+
+                            # Highlight best
+                            best_idx = comp_df['Accuracy'].idxmax()
+                            st.success(f"🏆 Best model: Experiment #{best_idx + 1} (Accuracy: {comp_df.loc[best_idx, 'Accuracy']:.4f})")
+
+                    elif task_type == 'regression' and 'metrics' in task_history.columns:
+                        metrics_list = []
+                        for idx, row in task_history.iterrows():
+                            if 'metrics' in row and isinstance(row['metrics'], dict):
+                                metrics_list.append({
+                                    'Experiment': f"#{idx + 1}",
+                                    'Timestamp': row['timestamp'],
+                                    'Target': row['target'],
+                                    'RMSE': row['metrics'].get('rmse', 0),
+                                    'MAE': row['metrics'].get('mae', 0),
+                                    'R² Score': row['metrics'].get('r2_score', 0)
+                                })
+
+                        if metrics_list:
+                            comp_df = pd.DataFrame(metrics_list)
+                            st.dataframe(comp_df, use_container_width=True)
+
+                            # Highlight best
+                            best_idx = comp_df['R² Score'].idxmax()
+                            st.success(f"🏆 Best model: Experiment #{best_idx + 1} (R² Score: {comp_df.loc[best_idx, 'R² Score']:.4f})")
+
+            # Clear history button
+            if st.button("🗑️ Clear Training History"):
+                st.session_state.training_history = []
+                st.rerun()
 
 
 def main():
