@@ -396,6 +396,55 @@ def explain(
 
 
 @app.command()
+def serve(
+    port: int = typer.Option(8000, "--port", "-p", help="Port to run the server on"),
+    host: str = typer.Option("0.0.0.0", "--host", "-h", help="Host to bind the server to"),
+    reload: bool = typer.Option(False, "--reload", help="Enable auto-reload for development"),
+    data_dir: Path = typer.Option(Path("./data"), "--data-dir", "-d", help="Directory for data storage"),
+) -> None:
+    """
+    Start the AutoXGBoost API server for Studio UI.
+
+    This server provides ML operations (training, prediction, analysis)
+    for the Studio frontend.
+
+    Example:
+        autoxgb serve --port 8000
+        autoxgb serve --port 3001 --reload
+    """
+    console.print(
+        Panel.fit(
+            "[bold cyan]AutoXGBoost API Server[/bold cyan]\n"
+            "[dim]ML backend for Studio UI[/dim]",
+            border_style="blue",
+        )
+    )
+
+    console.print(f"\n[green]✓[/green] Host: {host}")
+    console.print(f"[green]✓[/green] Port: {port}")
+    console.print(f"[green]✓[/green] Data directory: {data_dir}")
+    console.print(f"[green]✓[/green] Auto-reload: {reload}")
+
+    # Create data directory
+    data_dir.mkdir(parents=True, exist_ok=True)
+
+    console.print(f"\n[yellow]🚀[/yellow]  Starting server at http://{host}:{port}")
+    console.print("[dim]Press Ctrl+C to stop[/dim]")
+    console.print(f"[dim]API docs available at http://{host}:{port}/docs[/dim]\n")
+
+    try:
+        from autoxgb.api.server import run_server
+        run_server(host=host, port=port, reload=reload)
+    except ImportError as e:
+        console.print(f"\n[red]✗[/red] Missing dependencies: {e}")
+        console.print("[dim]Install with: pip install fastapi uvicorn[standard][/dim]")
+        raise typer.Exit(code=1)
+    except Exception as e:
+        console.print(f"\n[red]✗[/red] Server error: {e}")
+        raise typer.Exit(code=1)
+
+
+@app.command()
 def forecast(
     data_path: Path = typer.Argument(..., help="Path to training data (CSV/Parquet)"),
     timestamp_col: str = typer.Argument(..., help="Timestamp column name"),
