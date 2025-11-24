@@ -71,13 +71,13 @@ npm run dev
 
 ```bash
 # Install API dependencies
-poetry install -E api
+uv sync --extra api
 
 # Start the API server
-autoxgb serve --port 8000
+uv run autoxgb serve --port 8000
 
 # With auto-reload for development
-autoxgb serve --port 8000 --reload
+uv run autoxgb serve --port 8000 --reload
 ```
 
 ### Access the Application

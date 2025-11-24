@@ -41,7 +41,7 @@ Detailed design documents live under [`docs/`](docs/).
 
 ### Installation
 
-AutoXGBoost is built with [Poetry](https://python-poetry.org/) for dependency management.
+AutoXGBoost uses [uv](https://docs.astral.sh/uv/) for fast dependency management.
 
 **From source (recommended during development):**
 ```bash
@@ -49,31 +49,29 @@ AutoXGBoost is built with [Poetry](https://python-poetry.org/) for dependency ma
 git clone https://github.com/dipankar/autoxgb.git
 cd autoxgb
 
-# Install dependencies with Poetry
-poetry install
-
-# Activate the virtual environment
-poetry shell
+# Install dependencies with uv
+uv sync
 
 # Verify installation
-autoxgb --version
+uv run autoxgb --version
 ```
 
 **With optional features:**
 ```bash
 # Install with interactive UI (Streamlit)
-poetry install -E ui
+uv sync --extra ui
+
+# Install with API server (for Studio UI)
+uv sync --extra api
 
 # Install with data connectors
-poetry install -E connectors
+uv sync --extra connectors
 
 # Install with all features
-poetry install -E all
-```
+uv sync --extra all
 
-**With optional connectors:**
-```bash
-poetry install --extras connectors
+# Install with dev dependencies
+uv sync --dev
 ```
 
 ### Quick Start
@@ -152,7 +150,7 @@ print(engine.format_suggestions())
 **AutoXGBoost Studio (Unified Interface):**
 ```bash
 # Launch the unified Studio interface
-poetry run streamlit run src/autoxgb/ui/studio.py
+uv run streamlit run src/autoxgb/ui/studio.py
 
 # The Studio includes:
 # - 💬 Conversational AI chat
@@ -317,18 +315,18 @@ autoxgb/
 
 **Running tests:**
 ```bash
-poetry run pytest
+uv run pytest
 ```
 
 **Code formatting:**
 ```bash
-poetry run black src/ tests/
-poetry run ruff check src/ tests/
+uv run black src/ tests/
+uv run ruff check src/ tests/
 ```
 
 **Type checking:**
 ```bash
-poetry run mypy src/
+uv run mypy src/
 ```
 
 ## License

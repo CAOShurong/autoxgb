@@ -1,12 +1,11 @@
-[tool.poetry]
+[project]
 name = "autoxgb"
 version = "0.5.0"
 description = "Automated XGBoost training with governance, explainability, MLOps, domain templates, and advanced temporal forecasting"
-authors = ["Dipankar <dipankar@example.com>"]
+authors = [{name = "Dipankar", email = "dipankar@example.com"}]
 readme = "README.md"
-license = "MIT"
-homepage = "https://github.com/dipankar/autoxgb"
-repository = "https://github.com/dipankar/autoxgb"
+license = {text = "MIT"}
+requires-python = ">=3.9"
 keywords = ["xgboost", "automl", "machine-learning", "explainability", "governance"]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -19,78 +18,93 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
 ]
-packages = [{include = "autoxgb", from = "src"}]
 
-[tool.poetry.dependencies]
-python = "^3.9"
-# Core ML libraries
-xgboost = "^2.0.0"
-scikit-learn = "^1.3.0"
-pandas = "^2.0.0"
-numpy = "^1.24.0"
+dependencies = [
+    # Core ML libraries
+    "xgboost>=2.0.0",
+    "scikit-learn>=1.3.0",
+    "pandas>=2.0.0",
+    "numpy>=1.24.0",
+    # Hyperparameter optimization
+    "optuna>=3.5.0",
+    # Explainability
+    "shap>=0.44.0",
+    "matplotlib>=3.8.0",
+    # CLI
+    "typer[all]>=0.9.0",
+    "rich>=13.7.0",
+    # Configuration and validation
+    "pydantic>=2.5.0",
+    "pydantic-settings>=2.1.0",
+    # Stage 2: Explainable Experience
+    "scipy>=1.11.0",
+    # Stage 3: Continuous Operations
+    "requests>=2.31.0",
+    # Stage 5: Advanced Temporal
+    "statsmodels>=0.14.0",
+    "holidays>=0.35",
+]
 
-# Hyperparameter optimization
-optuna = "^3.5.0"
+[project.optional-dependencies]
+connectors = [
+    "pyarrow>=14.0.0",
+    "sqlalchemy>=2.0.0",
+]
+ui = [
+    "streamlit>=1.29.0",
+]
+api = [
+    "fastapi>=0.104.0",
+    "uvicorn[standard]>=0.24.0",
+]
+all = [
+    "pyarrow>=14.0.0",
+    "sqlalchemy>=2.0.0",
+    "streamlit>=1.29.0",
+    "fastapi>=0.104.0",
+    "uvicorn[standard]>=0.24.0",
+]
+dev = [
+    # Testing
+    "pytest>=7.4.0",
+    "pytest-cov>=4.1.0",
+    "pytest-asyncio>=0.21.0",
+    # Code quality
+    "black>=23.12.0",
+    "ruff>=0.1.9",
+    "mypy>=1.8.0",
+    "pre-commit>=3.6.0",
+    # Type stubs
+    "pandas-stubs>=2.1.0",
+    "types-pyyaml>=6.0.0",
+]
 
-# Explainability
-shap = "^0.44.0"
-matplotlib = "^3.8.0"
-
-# CLI
-typer = {extras = ["all"], version = "^0.9.0"}
-rich = "^13.7.0"
-
-# Configuration and validation
-pydantic = "^2.5.0"
-pydantic-settings = "^2.1.0"
-
-# Data connectors (optional for Stage 1)
-pyarrow = {version = "^14.0.0", optional = true}
-sqlalchemy = {version = "^2.0.0", optional = true}
-
-# Stage 2: Explainable Experience
-streamlit = {version = "^1.29.0", optional = true, python = ">=3.9,<3.9.7 || >3.9.7,<4.0"}
-scipy = "^1.11.0"
-
-# Stage 3: Continuous Operations
-requests = "^2.31.0"
-
-# Stage 5: Advanced Temporal
-statsmodels = "^0.14.0"
-holidays = "^0.35"
-
-# API Server (optional for Studio UI)
-fastapi = {version = "^0.104.0", optional = true}
-uvicorn = {version = "^0.24.0", extras = ["standard"], optional = true}
-
-[tool.poetry.group.dev.dependencies]
-# Testing
-pytest = "^7.4.0"
-pytest-cov = "^4.1.0"
-pytest-asyncio = "^0.21.0"
-
-# Code quality
-black = "^23.12.0"
-ruff = "^0.1.9"
-mypy = "^1.8.0"
-pre-commit = "^3.6.0"
-
-# Type stubs
-pandas-stubs = "^2.1.0"
-types-pyyaml = "^6.0.0"
-
-[tool.poetry.extras]
-connectors = ["pyarrow", "sqlalchemy"]
-ui = ["streamlit"]
-api = ["fastapi", "uvicorn"]
-all = ["pyarrow", "sqlalchemy", "streamlit", "fastapi", "uvicorn"]
-
-[tool.poetry.scripts]
+[project.scripts]
 autoxgb = "autoxgb.cli.main:app"
 
+[project.urls]
+Homepage = "https://github.com/dipankar/autoxgb"
+Repository = "https://github.com/dipankar/autoxgb"
+
 [build-system]
-requires = ["poetry-core"]
-build-backend = "poetry.core.masonry.api"
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/autoxgb"]
+
+[tool.uv]
+dev-dependencies = [
+    "pytest>=7.4.0",
+    "pytest-cov>=4.1.0",
+    "pytest-asyncio>=0.21.0",
+    "black>=23.12.0",
+    "ruff>=0.1.9",
+    "mypy>=1.8.0",
+    "pre-commit>=3.6.0",
+    "pandas-stubs>=2.1.0",
+    "types-pyyaml>=6.0.0",
+]
 
 [tool.black]
 line-length = 100
