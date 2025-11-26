@@ -1,5 +1,6 @@
 """Configuration management using Pydantic."""
 
+import json
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -14,6 +15,7 @@ class Config(BaseSettings):
     Can be loaded from:
     - Environment variables (prefixed with AUTOXGB_)
     - .env files
+    - YAML or JSON files
     - Direct instantiation
     """
 
@@ -59,6 +61,76 @@ class Config(BaseSettings):
 
     @classmethod
     def from_file(cls, config_path: Path) -> "Config":
-        """Load configuration from YAML or JSON file."""
-        # TODO: Implement file loading
-        raise NotImplementedError("File loading coming in next iteration")
+        """
+        Load configuration from YAML or JSON file.
+
+        Args:
+            config_path: Path to config file (.yaml, .yml, or .json)
+
+        Returns:
+            Config instance
+
+        Raises:
+            ValueError: If file format is not supported
+            FileNotFoundError: If file doesn't exist
+        """
+        config_path = Path(config_path)
+
+        if not config_path.exists():
+            raise FileNotFoundError(f"Config file not found: {config_path}")
+
+        suffix = config_path.suffix.lower()
+
+        if suffix == ".json":
+            return cls._load_json(config_path)
+        elif suffix in (".yaml", ".yml"):
+            return cls._load_yaml(config_path)
+        else:
+            raise ValueError(f"Unsupported config file format: {suffix}. Use .json, .yaml, or .yml")
+
+    @classmethod
+    def _load_json(cls, path: Path) -> "Config":
+        """Load config from JSON file."""
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return cls(**data)
+
+    @classmethod
+    def _load_yaml(cls, path: Path) -> "Config":
+        """Load config from YAML file."""
+        try:
+            import yaml
+        except ImportError:
+            raise ImportError("PyYAML is required to load YAML config files. Install with: pip install pyyaml")
+
+        with open(path, "r", encoding="utf-8") as f:
+            data = yaml.safe_load(f)
+
+        return cls(**data) if data else cls()
+
+    def save(self, path: Path, format: str = "json") -> None:
+        """
+        Save configuration to file.
+
+        Args:
+            path: Output file path
+            format: Output format ("json" or "yaml")
+        """
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+        data = self.model_dump(mode="json")
+
+        if format == "json":
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2, default=str)
+        elif format == "yaml":
+            try:
+                import yaml
+            except ImportError:
+                raise ImportError("PyYAML is required to save YAML config files. Install with: pip install pyyaml")
+
+            with open(path, "w", encoding="utf-8") as f:
+                yaml.dump(data, f, default_flow_style=False)
+        else:
+            raise ValueError(f"Unsupported format: {format}. Use 'json' or 'yaml'")

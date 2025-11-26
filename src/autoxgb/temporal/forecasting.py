@@ -58,6 +58,10 @@ class TemporalForecaster:
         self.exog_cols_: List[str] = []
         self.feature_cols_: List[str] = []
 
+        # Store training data for recursive forecasting
+        self._last_train_data: Optional[pd.DataFrame] = None
+        self._last_engineered_data: Optional[pd.DataFrame] = None
+
     def fit(
         self,
         data: pd.DataFrame,
@@ -80,6 +84,9 @@ class TemporalForecaster:
         self.target_col_ = target_col
         self.exog_cols_ = exog_cols or []
 
+        # Store a copy for forecasting
+        self._last_train_data = data.copy()
+
         # Initialize temporal feature engineering
         self.temporal_features = AutoTemporalFeatures(
             timestamp_col=timestamp_col,
@@ -89,6 +96,7 @@ class TemporalForecaster:
 
         # Generate features
         data_engineered = self.temporal_features.fit_transform(data)
+        self._last_engineered_data = data_engineered.copy()
 
         # Get feature columns (exclude target and timestamp)
         temporal_feature_names = self.temporal_features.get_feature_names()
@@ -151,7 +159,7 @@ class TemporalForecaster:
         exog_future: Optional[pd.DataFrame] = None,
         return_intervals: bool = False,
     ) -> Union[np.ndarray, Dict[str, np.ndarray]]:
-        """Generate multi-step forecast.
+        """Generate multi-step forecast using recursive prediction.
 
         Args:
             steps: Number of steps to forecast
@@ -168,23 +176,214 @@ class TemporalForecaster:
         if not self.is_fitted_:
             raise ValueError("Forecaster not fitted. Call fit() first.")
 
-        # For simplicity, this is a direct multi-step forecast
-        # More sophisticated approaches (recursive, MIMO) can be added
-
-        # Note: This is a simplified implementation
-        # Production version would handle recursive forecasting
-        forecasts = {
-            "point_forecast": np.zeros(steps),
-            "lower_bound": np.zeros(steps),
-            "upper_bound": np.zeros(steps),
-        }
-
-        # TODO: Implement recursive forecasting logic
-        # For now, return placeholder
-        if return_intervals:
-            return forecasts
+        # Use last training data if no data provided
+        if last_data is None:
+            last_data = self._last_train_data.copy()
         else:
-            return forecasts["point_forecast"]
+            last_data = last_data.copy()
+
+        # Initialize forecast arrays
+        point_forecast = np.zeros(steps)
+        lower_bound = np.zeros(steps)
+        upper_bound = np.zeros(steps)
+
+        # Get the last timestamp
+        last_timestamp = pd.to_datetime(last_data[self.timestamp_col_]).max()
+
+        # Generate future timestamps
+        freq_map = {
+            'D': 'D', 'H': 'h', 'T': 'min', 'M': 'MS', 'W': 'W', 'Q': 'QS', 'Y': 'YS'
+        }
+        pandas_freq = freq_map.get(self.frequency, self.frequency)
+        future_timestamps = pd.date_range(
+            start=last_timestamp + pd.Timedelta(1, unit=pandas_freq[0].lower() if pandas_freq else 'D'),
+            periods=steps,
+            freq=pandas_freq
+        )
+
+        # Recursive forecasting loop
+        working_data = last_data.copy()
+
+        for i, future_ts in enumerate(future_timestamps):
+            # Generate features for the current step
+            features = self._generate_single_step_features(
+                working_data,
+                future_ts,
+                exog_future.iloc[i] if exog_future is not None and i < len(exog_future) else None
+            )
+
+            if features is not None:
+                # Make predictions
+                features_array = features.values.reshape(1, -1)
+                point_forecast[i] = self.model_point.predict(features_array)[0]
+                lower_bound[i] = self.model_lower.predict(features_array)[0]
+                upper_bound[i] = self.model_upper.predict(features_array)[0]
+            else:
+                # Fallback: use last known value
+                point_forecast[i] = working_data[self.target_col_].iloc[-1]
+                lower_bound[i] = point_forecast[i] * 0.9
+                upper_bound[i] = point_forecast[i] * 1.1
+
+            # Add predicted value to working data for next iteration
+            new_row = pd.DataFrame({
+                self.timestamp_col_: [future_ts],
+                self.target_col_: [point_forecast[i]]
+            })
+
+            # Add exogenous values if available
+            if exog_future is not None and i < len(exog_future):
+                for col in self.exog_cols_:
+                    if col in exog_future.columns:
+                        new_row[col] = exog_future.iloc[i][col]
+
+            working_data = pd.concat([working_data, new_row], ignore_index=True)
+
+        if return_intervals:
+            return {
+                "point_forecast": point_forecast,
+                "lower_bound": lower_bound,
+                "upper_bound": upper_bound,
+                "timestamps": future_timestamps.to_numpy(),
+            }
+        else:
+            return point_forecast
+
+    def _generate_single_step_features(
+        self,
+        data: pd.DataFrame,
+        target_timestamp: pd.Timestamp,
+        exog_values: Optional[pd.Series] = None,
+    ) -> Optional[pd.Series]:
+        """Generate features for a single forecast step.
+
+        Args:
+            data: Historical data including any already predicted values
+            target_timestamp: Timestamp to forecast for
+            exog_values: Exogenous variable values for this step
+
+        Returns:
+            Series of feature values or None if unable to generate
+        """
+        try:
+            features = {}
+
+            # Ensure timestamp column is datetime
+            data = data.copy()
+            data[self.timestamp_col_] = pd.to_datetime(data[self.timestamp_col_])
+
+            # Get target series
+            target_series = data[self.target_col_].values
+
+            # Generate lag features
+            for col in self.feature_cols_:
+                if col.startswith(f'{self.target_col_}_lag_'):
+                    try:
+                        lag = int(col.split('_lag_')[1])
+                        if lag <= len(target_series):
+                            features[col] = target_series[-lag]
+                        else:
+                            features[col] = np.nan
+                    except (ValueError, IndexError):
+                        features[col] = np.nan
+
+                elif col.startswith(f'{self.target_col_}_rolling_'):
+                    # Parse rolling feature: target_rolling_mean_7, target_rolling_std_14, etc.
+                    try:
+                        parts = col.split('_rolling_')[1].split('_')
+                        stat = parts[0]  # mean, std, min, max
+                        window = int(parts[1])
+
+                        if window <= len(target_series):
+                            window_data = target_series[-window:]
+                            if stat == 'mean':
+                                features[col] = np.mean(window_data)
+                            elif stat == 'std':
+                                features[col] = np.std(window_data)
+                            elif stat == 'min':
+                                features[col] = np.min(window_data)
+                            elif stat == 'max':
+                                features[col] = np.max(window_data)
+                            else:
+                                features[col] = np.nan
+                        else:
+                            features[col] = np.nan
+                    except (ValueError, IndexError):
+                        features[col] = np.nan
+
+                elif col.startswith(f'{self.target_col_}_ewm_'):
+                    # Exponential weighted mean
+                    try:
+                        span = int(col.split('_ewm_')[1])
+                        features[col] = pd.Series(target_series).ewm(span=span).mean().iloc[-1]
+                    except (ValueError, IndexError):
+                        features[col] = np.nan
+
+                # Calendar features
+                elif col == 'day_of_week':
+                    features[col] = target_timestamp.dayofweek
+                elif col == 'day_of_month':
+                    features[col] = target_timestamp.day
+                elif col == 'day_of_year':
+                    features[col] = target_timestamp.dayofyear
+                elif col == 'week_of_year':
+                    features[col] = target_timestamp.isocalendar()[1]
+                elif col == 'month':
+                    features[col] = target_timestamp.month
+                elif col == 'quarter':
+                    features[col] = target_timestamp.quarter
+                elif col == 'year':
+                    features[col] = target_timestamp.year
+                elif col == 'is_weekend':
+                    features[col] = 1 if target_timestamp.dayofweek >= 5 else 0
+                elif col == 'is_month_start':
+                    features[col] = 1 if target_timestamp.is_month_start else 0
+                elif col == 'is_month_end':
+                    features[col] = 1 if target_timestamp.is_month_end else 0
+                elif col == 'is_quarter_start':
+                    features[col] = 1 if target_timestamp.is_quarter_start else 0
+                elif col == 'is_quarter_end':
+                    features[col] = 1 if target_timestamp.is_quarter_end else 0
+
+                # Cyclical features
+                elif col == 'day_sin':
+                    features[col] = np.sin(2 * np.pi * target_timestamp.dayofweek / 7)
+                elif col == 'day_cos':
+                    features[col] = np.cos(2 * np.pi * target_timestamp.dayofweek / 7)
+                elif col == 'month_sin':
+                    features[col] = np.sin(2 * np.pi * target_timestamp.month / 12)
+                elif col == 'month_cos':
+                    features[col] = np.cos(2 * np.pi * target_timestamp.month / 12)
+                elif col == 'hour_sin':
+                    features[col] = np.sin(2 * np.pi * target_timestamp.hour / 24)
+                elif col == 'hour_cos':
+                    features[col] = np.cos(2 * np.pi * target_timestamp.hour / 24)
+
+                # Holiday features
+                elif col == 'is_holiday':
+                    # Simple holiday detection (would need holiday calendar)
+                    features[col] = 0
+
+                # Exogenous variables
+                elif exog_values is not None and col in exog_values.index:
+                    features[col] = exog_values[col]
+
+                else:
+                    # Unknown feature - try to get from data or set to 0
+                    if col in data.columns:
+                        features[col] = data[col].iloc[-1] if len(data) > 0 else 0
+                    else:
+                        features[col] = 0
+
+            # Create ordered series matching feature_cols_
+            feature_series = pd.Series(features)[self.feature_cols_]
+
+            # Fill any remaining NaN with 0
+            feature_series = feature_series.fillna(0)
+
+            return feature_series
+
+        except Exception:
+            return None
 
     def predict_proba(
         self,
@@ -207,9 +406,24 @@ class TemporalForecaster:
         if not self.is_fitted_:
             raise ValueError("Forecaster not fitted. Call fit() first.")
 
-        # Placeholder for probabilistic forecasting
-        # Would implement Monte Carlo or quantile-based sampling
+        # Get prediction intervals
+        result = self.predict(
+            steps=steps,
+            last_data=last_data,
+            exog_future=exog_future,
+            return_intervals=True,
+        )
+
+        point = result["point_forecast"]
+        lower = result["lower_bound"]
+        upper = result["upper_bound"]
+
+        # Generate samples assuming normal distribution between quantiles
         samples = np.zeros((n_samples, steps))
+        for i in range(steps):
+            # Estimate std from interval (assuming 95% interval = ~2 std each side)
+            std_estimate = (upper[i] - lower[i]) / 4
+            samples[:, i] = np.random.normal(point[i], std_estimate, n_samples)
 
         return samples
 

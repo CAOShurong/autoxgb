@@ -6,7 +6,7 @@ Handles running pipelines, managing state, and executing steps.
 
 import pandas as pd
 import numpy as np
-from typing import Any, Dict, Optional, Callable, List
+from typing import Any, Dict, Optional, Callable, List, TYPE_CHECKING
 from datetime import datetime
 from pathlib import Path
 import json
@@ -22,15 +22,44 @@ from .models import (
     StepResult,
 )
 
+if TYPE_CHECKING:
+    from autoxgb.storage import StorageBackend
+
 logger = logging.getLogger(__name__)
 
 
 class PipelineEngine:
-    """Engine for executing pipelines."""
+    """Engine for executing pipelines.
 
-    def __init__(self, output_dir: str = "./pipeline_outputs"):
+    Supports pluggable storage backends for persistence.
+
+    Example:
+        >>> # Default local storage
+        >>> engine = PipelineEngine()
+
+        >>> # With custom storage
+        >>> from autoxgb.storage import get_storage, StorageConfig, StorageType
+        >>> config = StorageConfig(storage_type=StorageType.S3, bucket="my-bucket")
+        >>> engine = PipelineEngine(storage=get_storage(config))
+    """
+
+    def __init__(
+        self,
+        output_dir: str = "./pipeline_outputs",
+        storage: Optional["StorageBackend"] = None,
+    ):
+        """Initialize pipeline engine.
+
+        Args:
+            output_dir: Local output directory (used if storage is None)
+            storage: Optional storage backend. If None, uses local file storage.
+        """
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
+
+        # Storage backend
+        self._storage = storage
+        self._use_storage = storage is not None
 
         self._runs: Dict[str, PipelineRun] = {}
         self._pipelines: Dict[str, Pipeline] = {}
@@ -65,10 +94,13 @@ class PipelineEngine:
         """Save a pipeline definition."""
         self._pipelines[pipeline.id] = pipeline
 
-        # Save to file
-        filepath = self.output_dir / f"pipeline_{pipeline.id}.json"
-        with open(filepath, "w") as f:
-            json.dump(pipeline.to_dict(), f, indent=2)
+        if self._use_storage:
+            self._storage.save_pipeline(pipeline.id, pipeline.to_dict())
+        else:
+            # Fallback to local file
+            filepath = self.output_dir / f"pipeline_{pipeline.id}.json"
+            with open(filepath, "w") as f:
+                json.dump(pipeline.to_dict(), f, indent=2)
 
         return pipeline.id
 
@@ -77,14 +109,21 @@ class PipelineEngine:
         if pipeline_id in self._pipelines:
             return self._pipelines[pipeline_id]
 
-        # Try loading from file
-        filepath = self.output_dir / f"pipeline_{pipeline_id}.json"
-        if filepath.exists():
-            with open(filepath) as f:
-                data = json.load(f)
-                pipeline = Pipeline.from_dict(data)
-                self._pipelines[pipeline_id] = pipeline
-                return pipeline
+        data = None
+
+        if self._use_storage:
+            data = self._storage.load_pipeline(pipeline_id)
+        else:
+            # Fallback to local file
+            filepath = self.output_dir / f"pipeline_{pipeline_id}.json"
+            if filepath.exists():
+                with open(filepath) as f:
+                    data = json.load(f)
+
+        if data:
+            pipeline = Pipeline.from_dict(data)
+            self._pipelines[pipeline_id] = pipeline
+            return pipeline
 
         return None
 
@@ -92,13 +131,24 @@ class PipelineEngine:
         """List all saved pipelines."""
         pipelines = []
 
-        for filepath in self.output_dir.glob("pipeline_*.json"):
-            try:
-                with open(filepath) as f:
-                    data = json.load(f)
-                    pipelines.append(Pipeline.from_dict(data))
-            except Exception as e:
-                logger.warning(f"Failed to load pipeline from {filepath}: {e}")
+        if self._use_storage:
+            pipeline_ids = self._storage.list_pipelines()
+            for pid in pipeline_ids:
+                data = self._storage.load_pipeline(pid)
+                if data:
+                    try:
+                        pipelines.append(Pipeline.from_dict(data))
+                    except Exception as e:
+                        logger.warning(f"Failed to load pipeline {pid}: {e}")
+        else:
+            # Fallback to local files
+            for filepath in self.output_dir.glob("pipeline_*.json"):
+                try:
+                    with open(filepath) as f:
+                        data = json.load(f)
+                        pipelines.append(Pipeline.from_dict(data))
+                except Exception as e:
+                    logger.warning(f"Failed to load pipeline from {filepath}: {e}")
 
         return pipelines
 
@@ -107,12 +157,15 @@ class PipelineEngine:
         if pipeline_id in self._pipelines:
             del self._pipelines[pipeline_id]
 
-        filepath = self.output_dir / f"pipeline_{pipeline_id}.json"
-        if filepath.exists():
-            filepath.unlink()
-            return True
-
-        return False
+        if self._use_storage:
+            return self._storage.delete_pipeline(pipeline_id)
+        else:
+            # Fallback to local file
+            filepath = self.output_dir / f"pipeline_{pipeline_id}.json"
+            if filepath.exists():
+                filepath.unlink()
+                return True
+            return False
 
     def run(
         self,
@@ -559,7 +612,11 @@ class PipelineEngine:
         return sorted(runs, key=lambda r: r.started_at, reverse=True)
 
     def _save_run(self, run: PipelineRun):
-        """Save run to file."""
-        filepath = self.output_dir / f"run_{run.id}.json"
-        with open(filepath, "w") as f:
-            json.dump(run.to_dict(), f, indent=2, default=str)
+        """Save run to storage."""
+        if self._use_storage:
+            self._storage.save_run(run.id, run.to_dict())
+        else:
+            # Fallback to local file
+            filepath = self.output_dir / f"run_{run.id}.json"
+            with open(filepath, "w") as f:
+                json.dump(run.to_dict(), f, indent=2, default=str)

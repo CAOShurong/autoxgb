@@ -8,7 +8,7 @@ Usage:
     autoxgb serve --port 8000
 """
 
-from fastapi import FastAPI, HTTPException, UploadFile, File, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, UploadFile, File, WebSocket, WebSocketDisconnect, APIRouter, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional, Dict, Any, List, Set
@@ -16,19 +16,18 @@ import pandas as pd
 import numpy as np
 import json
 import os
-import tempfile
+import shutil
+import uuid
+import sqlite3
 from pathlib import Path
 from datetime import datetime
 import asyncio
+import threading
 
 # AutoXGBoost imports
 from autoxgb import AutoXGBTrainer
-from autoxgb.ui.conversational import ConversationalAssistant
-from autoxgb.ui.suggestions import SuggestionsEngine
+from autoxgb.assistant import ConversationalAssistant, SuggestionsEngine
 from autoxgb.pipelines import Pipeline, PipelineEngine, PipelineTemplates
-
-# Worker client
-from autoxgb.workers import client as worker_client
 
 
 def create_app(
@@ -45,11 +44,7 @@ def create_app(
 
     # CORS configuration
     if cors_origins is None:
-        cors_origins = [
-            "http://localhost:3000",
-            "http://127.0.0.1:3000",
-            "http://localhost:8080",
-        ]
+        cors_origins = ["*"]
 
     app.add_middleware(
         CORSMiddleware,
@@ -63,20 +58,119 @@ def create_app(
     data_path = Path(data_dir)
     models_dir = data_path / "models"
     datasets_dir = data_path / "datasets"
+    db_path = data_path / "autoxgb.db"
 
     data_path.mkdir(exist_ok=True)
     models_dir.mkdir(exist_ok=True)
     datasets_dir.mkdir(exist_ok=True)
 
+    # Initialize SQLite database
+    def init_db():
+        conn = sqlite3.connect(str(db_path))
+        conn.row_factory = sqlite3.Row
+        c = conn.cursor()
+
+        c.execute('''
+            CREATE TABLE IF NOT EXISTS datasets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                filename TEXT NOT NULL,
+                filepath TEXT NOT NULL,
+                rows INTEGER,
+                columns INTEGER,
+                file_size INTEGER,
+                column_names TEXT,
+                column_types TEXT,
+                description TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
+
+        c.execute('''
+            CREATE TABLE IF NOT EXISTS experiments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                dataset_id INTEGER,
+                target_column TEXT,
+                task TEXT,
+                status TEXT DEFAULT 'pending',
+                progress INTEGER DEFAULT 0,
+                message TEXT,
+                config TEXT,
+                metrics TEXT,
+                model_path TEXT,
+                feature_importance TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                completed_at TIMESTAMP,
+                FOREIGN KEY (dataset_id) REFERENCES datasets(id)
+            )
+        ''')
+
+        c.execute('''
+            CREATE TABLE IF NOT EXISTS models (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                experiment_id INTEGER,
+                filepath TEXT NOT NULL,
+                task TEXT,
+                metrics TEXT,
+                is_active INTEGER DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (experiment_id) REFERENCES experiments(id)
+            )
+        ''')
+
+        c.execute('''
+            CREATE TABLE IF NOT EXISTS suggestions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                dataset_id INTEGER,
+                category TEXT,
+                priority TEXT,
+                title TEXT,
+                description TEXT,
+                action TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (dataset_id) REFERENCES datasets(id)
+            )
+        ''')
+
+        conn.commit()
+        conn.close()
+
+    init_db()
+
+    def get_db():
+        conn = sqlite3.connect(str(db_path))
+        conn.row_factory = sqlite3.Row
+        return conn
+
     # WebSocket connections for real-time updates
     active_connections: Set[WebSocket] = set()
+    connections_lock = threading.Lock()
 
-    # Request/Response models
+    async def broadcast_message(message: Dict[str, Any]):
+        """Broadcast message to all WebSocket clients."""
+        with connections_lock:
+            disconnected = set()
+            for ws in active_connections:
+                try:
+                    await ws.send_json(message)
+                except Exception:
+                    disconnected.add(ws)
+            active_connections.difference_update(disconnected)
+
+    # API Router with /api prefix
+    api = APIRouter(prefix="/api")
+
+    # ============================================================
+    # Request/Response Models
+    # ============================================================
+
     class TrainRequest(BaseModel):
-        experiment_id: int
-        dataset_path: str
+        dataset_id: int
+        name: str = "Experiment"
         target_column: str
-        task: Optional[str] = None
+        task: Optional[str] = "auto"
         timestamp_column: Optional[str] = None
         n_trials: int = 50
         test_size: float = 0.2
@@ -87,18 +181,709 @@ def create_app(
         message: str
         context: Dict[str, Any] = {}
 
-    class AnalyzeRequest(BaseModel):
-        dataset_path: str
-        target_column: Optional[str] = None
-
     class PredictRequest(BaseModel):
-        model_path: str
         data: List[Dict[str, Any]]
 
-    # Health check
-    @app.get("/health")
-    async def health():
-        return {"status": "healthy", "service": "autoxgb-api"}
+    # ============================================================
+    # Dashboard
+    # ============================================================
+
+    @api.get("/dashboard")
+    async def get_dashboard():
+        """Get dashboard statistics."""
+        conn = get_db()
+        c = conn.cursor()
+
+        datasets_count = c.execute("SELECT COUNT(*) FROM datasets").fetchone()[0]
+        experiments_count = c.execute("SELECT COUNT(*) FROM experiments").fetchone()[0]
+        models_count = c.execute("SELECT COUNT(*) FROM models").fetchone()[0]
+        completed_count = c.execute("SELECT COUNT(*) FROM experiments WHERE status = 'completed'").fetchone()[0]
+
+        recent_experiments = c.execute('''
+            SELECT id, name, status, progress, created_at
+            FROM experiments ORDER BY created_at DESC LIMIT 5
+        ''').fetchall()
+
+        conn.close()
+
+        return {
+            "datasets": datasets_count,
+            "experiments": experiments_count,
+            "models": models_count,
+            "completed": completed_count,
+            "recentExperiments": [dict(row) for row in recent_experiments],
+        }
+
+    # ============================================================
+    # Datasets
+    # ============================================================
+
+    @api.get("/datasets")
+    async def list_datasets():
+        """List all datasets."""
+        conn = get_db()
+        c = conn.cursor()
+        rows = c.execute("SELECT * FROM datasets ORDER BY created_at DESC").fetchall()
+        conn.close()
+
+        datasets = []
+        for row in rows:
+            d = dict(row)
+            d["columnNames"] = json.loads(d["column_names"]) if d["column_names"] else []
+            d["columnTypes"] = json.loads(d["column_types"]) if d["column_types"] else {}
+            d["fileSize"] = d["file_size"]
+            d["uploadedAt"] = d["created_at"]
+            datasets.append(d)
+
+        return datasets
+
+    @api.get("/datasets/{dataset_id}")
+    async def get_dataset(dataset_id: int):
+        """Get dataset by ID with preview."""
+        conn = get_db()
+        c = conn.cursor()
+        row = c.execute("SELECT * FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+        conn.close()
+
+        if not row:
+            raise HTTPException(status_code=404, detail="Dataset not found")
+
+        d = dict(row)
+        d["columnNames"] = json.loads(d["column_names"]) if d["column_names"] else []
+        d["columnTypes"] = json.loads(d["column_types"]) if d["column_types"] else {}
+
+        # Load preview
+        try:
+            filepath = Path(d["filepath"])
+            if filepath.exists():
+                df = pd.read_csv(filepath, nrows=100)
+                d["preview"] = df.to_dict(orient="records")
+                d["stats"] = df.describe().to_dict()
+        except Exception:
+            d["preview"] = []
+            d["stats"] = {}
+
+        return d
+
+    @api.post("/datasets")
+    async def upload_dataset(
+        file: UploadFile = File(...),
+        name: str = None,
+        description: str = ""
+    ):
+        """Upload a new dataset."""
+        if not file.filename.endswith(('.csv', '.parquet')):
+            raise HTTPException(status_code=400, detail="Only CSV and Parquet files are supported")
+
+        # Generate unique filename
+        ext = Path(file.filename).suffix
+        unique_name = f"{uuid.uuid4()}{ext}"
+        filepath = datasets_dir / unique_name
+
+        # Save file
+        with open(filepath, "wb") as f:
+            shutil.copyfileobj(file.file, f)
+
+        # Load and analyze
+        try:
+            if ext == ".csv":
+                df = pd.read_csv(filepath)
+            else:
+                df = pd.read_parquet(filepath)
+
+            rows = len(df)
+            columns = len(df.columns)
+            column_names = df.columns.tolist()
+            column_types = {col: str(dtype) for col, dtype in df.dtypes.items()}
+            file_size = filepath.stat().st_size
+
+        except Exception as e:
+            filepath.unlink()
+            raise HTTPException(status_code=400, detail=f"Failed to read file: {e}")
+
+        # Save to database
+        conn = get_db()
+        c = conn.cursor()
+        c.execute('''
+            INSERT INTO datasets (name, filename, filepath, rows, columns, file_size, column_names, column_types, description)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''', (
+            name or file.filename,
+            file.filename,
+            str(filepath),
+            rows,
+            columns,
+            file_size,
+            json.dumps(column_names),
+            json.dumps(column_types),
+            description,
+        ))
+        dataset_id = c.lastrowid
+        conn.commit()
+        conn.close()
+
+        return {
+            "id": dataset_id,
+            "name": name or file.filename,
+            "rows": rows,
+            "columns": columns,
+            "fileSize": file_size,
+            "columnNames": column_names,
+            "columnTypes": column_types,
+        }
+
+    @api.delete("/datasets/{dataset_id}")
+    async def delete_dataset(dataset_id: int):
+        """Delete a dataset."""
+        conn = get_db()
+        c = conn.cursor()
+        row = c.execute("SELECT filepath FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+
+        if not row:
+            conn.close()
+            raise HTTPException(status_code=404, detail="Dataset not found")
+
+        # Delete file
+        filepath = Path(row["filepath"])
+        if filepath.exists():
+            filepath.unlink()
+
+        # Delete from database
+        c.execute("DELETE FROM suggestions WHERE dataset_id = ?", (dataset_id,))
+        c.execute("DELETE FROM datasets WHERE id = ?", (dataset_id,))
+        conn.commit()
+        conn.close()
+
+        return {"status": "deleted", "id": dataset_id}
+
+    @api.post("/datasets/{dataset_id}/analyze")
+    async def analyze_dataset(dataset_id: int, background_tasks: BackgroundTasks):
+        """Analyze dataset and generate suggestions."""
+        conn = get_db()
+        c = conn.cursor()
+        row = c.execute("SELECT * FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+        conn.close()
+
+        if not row:
+            raise HTTPException(status_code=404, detail="Dataset not found")
+
+        filepath = Path(row["filepath"])
+        if not filepath.exists():
+            raise HTTPException(status_code=404, detail="Dataset file not found")
+
+        # Load data
+        df = pd.read_csv(filepath) if filepath.suffix == ".csv" else pd.read_parquet(filepath)
+
+        # Analyze with suggestions engine
+        engine = SuggestionsEngine()
+        suggestions = engine.analyze(df)
+
+        # Save suggestions to database
+        conn = get_db()
+        c = conn.cursor()
+        c.execute("DELETE FROM suggestions WHERE dataset_id = ?", (dataset_id,))
+
+        for s in suggestions:
+            # Convert enum values to strings for SQLite
+            category = s.type.value if hasattr(s, 'type') and hasattr(s.type, 'value') else 'general'
+            priority = s.priority.value if hasattr(s, 'priority') and hasattr(s.priority, 'value') else 'medium'
+            title = s.title if hasattr(s, 'title') else str(s)
+            description = s.description if hasattr(s, 'description') else ''
+            action = str(s.action) if hasattr(s, 'action') and s.action else ''
+
+            c.execute('''
+                INSERT INTO suggestions (dataset_id, category, priority, title, description, action)
+                VALUES (?, ?, ?, ?, ?, ?)
+            ''', (
+                dataset_id,
+                category,
+                priority,
+                title,
+                description,
+                action,
+            ))
+
+        conn.commit()
+        conn.close()
+
+        return {
+            "dataset_id": dataset_id,
+            "suggestions": [
+                {
+                    "category": s.type.value if hasattr(s, 'type') and hasattr(s.type, 'value') else 'general',
+                    "priority": s.priority.value if hasattr(s, 'priority') and hasattr(s.priority, 'value') else 'medium',
+                    "title": s.title if hasattr(s, 'title') else str(s),
+                    "description": s.description if hasattr(s, 'description') else '',
+                    "impact": s.impact if hasattr(s, 'impact') else '',
+                }
+                for s in suggestions
+            ]
+        }
+
+    @api.get("/datasets/{dataset_id}/suggestions")
+    async def get_dataset_suggestions(dataset_id: int):
+        """Get suggestions for a dataset."""
+        conn = get_db()
+        c = conn.cursor()
+        rows = c.execute("SELECT * FROM suggestions WHERE dataset_id = ?", (dataset_id,)).fetchall()
+        conn.close()
+
+        return [dict(row) for row in rows]
+
+    # ============================================================
+    # Experiments / Training
+    # ============================================================
+
+    @api.get("/experiments")
+    async def list_experiments():
+        """List all experiments."""
+        conn = get_db()
+        c = conn.cursor()
+        rows = c.execute('''
+            SELECT e.*, d.name as dataset_name
+            FROM experiments e
+            LEFT JOIN datasets d ON e.dataset_id = d.id
+            ORDER BY e.created_at DESC
+        ''').fetchall()
+        conn.close()
+
+        experiments = []
+        for row in rows:
+            e = dict(row)
+            e["config"] = json.loads(e["config"]) if e["config"] else {}
+            e["metrics"] = json.loads(e["metrics"]) if e["metrics"] else {}
+            e["featureImportance"] = json.loads(e["feature_importance"]) if e["feature_importance"] else []
+            e["datasetName"] = e.get("dataset_name", "Unknown")
+            e["targetColumn"] = e.get("target_column", "")
+            e["createdAt"] = e.get("created_at", "")
+            e["completedAt"] = e.get("completed_at")
+            e["modelPath"] = e.get("model_path")
+            experiments.append(e)
+
+        return experiments
+
+    @api.get("/experiments/{experiment_id}")
+    async def get_experiment(experiment_id: int):
+        """Get experiment by ID."""
+        conn = get_db()
+        c = conn.cursor()
+        row = c.execute('''
+            SELECT e.*, d.name as dataset_name, d.filepath as dataset_path
+            FROM experiments e
+            LEFT JOIN datasets d ON e.dataset_id = d.id
+            WHERE e.id = ?
+        ''', (experiment_id,)).fetchone()
+        conn.close()
+
+        if not row:
+            raise HTTPException(status_code=404, detail="Experiment not found")
+
+        e = dict(row)
+        e["config"] = json.loads(e["config"]) if e["config"] else {}
+        e["metrics"] = json.loads(e["metrics"]) if e["metrics"] else {}
+        e["featureImportance"] = json.loads(e["feature_importance"]) if e["feature_importance"] else []
+
+        return e
+
+    @api.post("/experiments")
+    async def create_experiment(request: TrainRequest, background_tasks: BackgroundTasks):
+        """Create and start a new experiment."""
+        # Get dataset
+        conn = get_db()
+        c = conn.cursor()
+        dataset = c.execute("SELECT * FROM datasets WHERE id = ?", (request.dataset_id,)).fetchone()
+
+        if not dataset:
+            conn.close()
+            raise HTTPException(status_code=404, detail="Dataset not found")
+
+        # Create experiment record
+        config = {
+            "n_trials": request.n_trials,
+            "test_size": request.test_size,
+            "timestamp_column": request.timestamp_column,
+            "horizon": request.horizon,
+            "frequency": request.frequency,
+        }
+
+        c.execute('''
+            INSERT INTO experiments (name, dataset_id, target_column, task, status, config)
+            VALUES (?, ?, ?, ?, 'running', ?)
+        ''', (
+            request.name,
+            request.dataset_id,
+            request.target_column,
+            request.task,
+            json.dumps(config),
+        ))
+        experiment_id = c.lastrowid
+        conn.commit()
+        conn.close()
+
+        # Run training in background thread
+        def run_training():
+            train_experiment_sync(
+                experiment_id,
+                dataset["filepath"],
+                request.target_column,
+                request.task,
+                request.n_trials,
+                request.test_size,
+                get_db,
+                models_dir,
+            )
+
+        background_tasks.add_task(run_training)
+
+        return {
+            "id": experiment_id,
+            "status": "running",
+            "message": "Training started"
+        }
+
+    def train_experiment_sync(
+        experiment_id: int,
+        dataset_path: str,
+        target_column: str,
+        task: str,
+        n_trials: int,
+        test_size: float,
+        get_db_func,
+        models_dir_path,
+    ):
+        """Run training for an experiment (synchronous)."""
+        conn = get_db_func()
+        c = conn.cursor()
+
+        def update_progress(progress: int, message: str, status: str = "running"):
+            """Update experiment progress in database."""
+            c.execute('''
+                UPDATE experiments SET progress = ?, message = ?, status = ? WHERE id = ?
+            ''', (progress, message, status, experiment_id))
+            conn.commit()
+
+        try:
+            update_progress(5, "Loading data...")
+
+            # Load data
+            filepath = Path(dataset_path)
+            df = pd.read_csv(filepath) if filepath.suffix == ".csv" else pd.read_parquet(filepath)
+
+            update_progress(10, "Preparing features...")
+
+            X = df.drop(columns=[target_column])
+            y = df[target_column]
+
+            # Determine task
+            actual_task = task
+            if task == "auto":
+                if y.dtype == 'object' or y.nunique() < 20:
+                    actual_task = "classification"
+                else:
+                    actual_task = "regression"
+
+            update_progress(20, f"Training {actual_task} model...")
+
+            # Train
+            trainer = AutoXGBTrainer(
+                task=actual_task,
+                n_trials=n_trials,
+                test_size=test_size,
+            )
+
+            trainer.fit(X, y)
+
+            update_progress(80, "Evaluating model...")
+
+            # Get metrics from training_metrics attribute
+            metrics = trainer.training_metrics or {}
+
+            # Save model
+            model_path = models_dir_path / f"experiment_{experiment_id}.pkl"
+            trainer.save(str(model_path))
+
+            update_progress(90, "Getting feature importance...")
+
+            # Get feature importance from the XGBoost model
+            feature_importance = []
+            if trainer.model is not None and trainer.feature_names:
+                try:
+                    importances = trainer.model.feature_importances_
+                    feature_importance = [
+                        {"feature": name, "importance": float(imp)}
+                        for name, imp in sorted(
+                            zip(trainer.feature_names, importances),
+                            key=lambda x: x[1],
+                            reverse=True
+                        )[:20]
+                    ]
+                except Exception:
+                    pass
+
+            update_progress(95, "Saving results...")
+
+            # Update experiment
+            c.execute('''
+                UPDATE experiments
+                SET status = 'completed', progress = 100, metrics = ?, model_path = ?,
+                    feature_importance = ?, completed_at = ?, task = ?, message = ?
+                WHERE id = ?
+            ''', (
+                json.dumps(metrics),
+                str(model_path),
+                json.dumps(feature_importance),
+                datetime.now().isoformat(),
+                actual_task,
+                "Training complete!",
+                experiment_id,
+            ))
+
+            # Create model record
+            c.execute('''
+                INSERT INTO models (name, experiment_id, filepath, task, metrics)
+                VALUES (?, ?, ?, ?, ?)
+            ''', (
+                f"Model from Experiment {experiment_id}",
+                experiment_id,
+                str(model_path),
+                actual_task,
+                json.dumps(metrics),
+            ))
+
+            conn.commit()
+
+        except Exception as e:
+            c.execute('''
+                UPDATE experiments SET status = 'failed', message = ?, progress = 0 WHERE id = ?
+            ''', (str(e), experiment_id))
+            conn.commit()
+
+        finally:
+            conn.close()
+
+    @api.delete("/experiments/{experiment_id}")
+    async def delete_experiment(experiment_id: int):
+        """Delete an experiment."""
+        conn = get_db()
+        c = conn.cursor()
+        c.execute("DELETE FROM experiments WHERE id = ?", (experiment_id,))
+        conn.commit()
+        conn.close()
+        return {"status": "deleted", "id": experiment_id}
+
+    @api.get("/train/{experiment_id}/status")
+    async def get_training_status(experiment_id: int):
+        """Get training status."""
+        conn = get_db()
+        c = conn.cursor()
+        row = c.execute("SELECT * FROM experiments WHERE id = ?", (experiment_id,)).fetchone()
+        conn.close()
+
+        if not row:
+            raise HTTPException(status_code=404, detail="Experiment not found")
+
+        return {
+            "experimentId": row["id"],
+            "status": row["status"],
+            "progress": row["progress"] or 0,
+            "message": row["message"],
+            "metrics": json.loads(row["metrics"]) if row["metrics"] else None,
+        }
+
+    # ============================================================
+    # Models
+    # ============================================================
+
+    @api.get("/models")
+    async def list_models():
+        """List all models."""
+        conn = get_db()
+        c = conn.cursor()
+        rows = c.execute('''
+            SELECT m.*, e.name as experiment_name
+            FROM models m
+            LEFT JOIN experiments e ON m.experiment_id = e.id
+            ORDER BY m.created_at DESC
+        ''').fetchall()
+        conn.close()
+
+        models = []
+        for row in rows:
+            m = dict(row)
+            m["metrics"] = json.loads(m["metrics"]) if m["metrics"] else {}
+            m["isActive"] = bool(m["is_active"])
+            m["experimentName"] = m.get("experiment_name", "Unknown")
+            m["createdAt"] = m.get("created_at", "")
+            models.append(m)
+
+        return models
+
+    @api.get("/models/{model_id}")
+    async def get_model(model_id: int):
+        """Get model by ID."""
+        conn = get_db()
+        c = conn.cursor()
+        row = c.execute("SELECT * FROM models WHERE id = ?", (model_id,)).fetchone()
+        conn.close()
+
+        if not row:
+            raise HTTPException(status_code=404, detail="Model not found")
+
+        m = dict(row)
+        m["metrics"] = json.loads(m["metrics"]) if m["metrics"] else {}
+        return m
+
+    @api.delete("/models/{model_id}")
+    async def delete_model(model_id: int):
+        """Delete a model."""
+        conn = get_db()
+        c = conn.cursor()
+        row = c.execute("SELECT filepath FROM models WHERE id = ?", (model_id,)).fetchone()
+
+        if row:
+            filepath = Path(row["filepath"])
+            if filepath.exists():
+                filepath.unlink()
+
+        c.execute("DELETE FROM models WHERE id = ?", (model_id,))
+        conn.commit()
+        conn.close()
+
+        return {"status": "deleted", "id": model_id}
+
+    @api.patch("/models/{model_id}/active")
+    async def set_model_active(model_id: int, is_active: bool = True):
+        """Set model as active/inactive."""
+        conn = get_db()
+        c = conn.cursor()
+
+        if is_active:
+            # Deactivate all others first
+            c.execute("UPDATE models SET is_active = 0")
+
+        c.execute("UPDATE models SET is_active = ? WHERE id = ?", (1 if is_active else 0, model_id))
+        conn.commit()
+        conn.close()
+
+        return {"status": "updated", "id": model_id, "isActive": is_active}
+
+    @api.post("/models/{model_id}/predict")
+    async def predict_with_model(model_id: int, request: PredictRequest):
+        """Make predictions with a model."""
+        conn = get_db()
+        c = conn.cursor()
+        row = c.execute("SELECT filepath FROM models WHERE id = ?", (model_id,)).fetchone()
+        conn.close()
+
+        if not row:
+            raise HTTPException(status_code=404, detail="Model not found")
+
+        filepath = Path(row["filepath"])
+        if not filepath.exists():
+            raise HTTPException(status_code=404, detail="Model file not found")
+
+        trainer = AutoXGBTrainer.load(str(filepath))
+        df = pd.DataFrame(request.data)
+        predictions = trainer.predict(df)
+
+        return {
+            "predictions": predictions.tolist() if hasattr(predictions, 'tolist') else list(predictions)
+        }
+
+    # ============================================================
+    # Chat
+    # ============================================================
+
+    @api.post("/chat")
+    async def chat(request: ChatRequest):
+        """Process chat message."""
+        assistant = ConversationalAssistant()
+
+        # Load context if provided
+        if request.context.get("dataset_id"):
+            conn = get_db()
+            c = conn.cursor()
+            row = c.execute("SELECT * FROM datasets WHERE id = ?", (request.context["dataset_id"],)).fetchone()
+            conn.close()
+
+            if row:
+                try:
+                    df = pd.read_csv(row["filepath"])
+                    assistant.load_dataset(df, row["name"])
+
+                    if request.context.get("target_column"):
+                        assistant.set_target(request.context["target_column"])
+                except Exception:
+                    pass
+
+        response = assistant.chat(request.message)
+
+        # Response is a dict with 'message', 'intent', and 'actions' keys
+        return {
+            "message": response.get("message", ""),
+            "intent": response.get("intent", "unknown"),
+            "actions": response.get("actions", [])
+        }
+
+    # ============================================================
+    # Pipelines (already implemented - just mount under /api)
+    # ============================================================
+
+    pipelines_dir = data_path / "pipelines"
+    pipelines_dir.mkdir(exist_ok=True)
+    pipeline_engine = PipelineEngine(output_dir=str(pipelines_dir))
+
+    @api.get("/pipelines/templates")
+    async def list_templates():
+        """List available pipeline templates."""
+        return {
+            "templates": [
+                {"name": name, "description": desc}
+                for name, desc in PipelineTemplates.list_templates().items()
+            ]
+        }
+
+    @api.get("/pipelines")
+    async def list_pipelines():
+        """List all pipelines."""
+        pipelines = pipeline_engine.list_pipelines()
+        return {"pipelines": [p.to_dict() for p in pipelines]}
+
+    @api.get("/pipelines/{pipeline_id}")
+    async def get_pipeline(pipeline_id: str):
+        """Get pipeline by ID."""
+        pipeline = pipeline_engine.load_pipeline(pipeline_id)
+        if not pipeline:
+            raise HTTPException(status_code=404, detail="Pipeline not found")
+        return pipeline.to_dict()
+
+    # ============================================================
+    # WebSocket
+    # ============================================================
+
+    @app.websocket("/ws")
+    async def websocket_endpoint(websocket: WebSocket):
+        """WebSocket connection for real-time updates."""
+        await websocket.accept()
+
+        with connections_lock:
+            active_connections.add(websocket)
+
+        try:
+            while True:
+                data = await websocket.receive_text()
+                # Handle ping/pong or other messages
+                if data == "ping":
+                    await websocket.send_text("pong")
+        except WebSocketDisconnect:
+            pass
+        finally:
+            with connections_lock:
+                active_connections.discard(websocket)
+
+    # ============================================================
+    # Root endpoints (outside /api)
+    # ============================================================
 
     @app.get("/")
     async def root():
@@ -108,524 +893,12 @@ def create_app(
             "docs": "/docs"
         }
 
-    # WebSocket endpoint for real-time updates
-    @app.websocket("/ws")
-    async def websocket_endpoint(websocket: WebSocket):
-        """WebSocket connection for real-time progress updates."""
-        await websocket.accept()
-        active_connections.add(websocket)
-
-        try:
-            while True:
-                # Keep connection alive
-                await websocket.receive_text()
-        except WebSocketDisconnect:
-            active_connections.remove(websocket)
-
-    async def broadcast_progress(experiment_id: int, data: Dict[str, Any]):
-        """Broadcast progress to all connected WebSocket clients."""
-        message = {
-            "type": "training_progress",
-            "experimentId": experiment_id,
-            **data
-        }
-
-        disconnected = set()
-        for connection in active_connections:
-            try:
-                await connection.send_json(message)
-            except Exception:
-                disconnected.add(connection)
-
-        # Clean up disconnected clients
-        active_connections.difference_update(disconnected)
-
-    # Training endpoints
-    @app.post("/train")
-    async def train_model(request: TrainRequest):
-        """Start model training using workers."""
-        try:
-            # Start client if not connected
-            if not worker_client._running:
-                await worker_client.start()
-
-            # Submit task to worker
-            task_id = await worker_client.delay(
-                "train_model_task",
-                request.experiment_id,
-                request.dataset_path,
-                request.target_column,
-                request.task or "auto",
-                request.timestamp_column,
-                request.n_trials,
-                request.test_size,
-                request.horizon,
-                request.frequency,
-                str(models_dir),
-            )
-
-            return {
-                "experiment_id": request.experiment_id,
-                "task_id": task_id,
-                "status": "queued",
-                "message": "Training task submitted to worker"
-            }
-
-        except Exception as e:
-            raise HTTPException(
-                status_code=500,
-                detail=f"Failed to submit training task: {str(e)}"
-            )
-
-    @app.get("/train/{task_id}/status")
-    async def get_training_status(task_id: str):
-        """Get training job status from worker."""
-        try:
-            # Start client if not connected
-            if not worker_client._running:
-                await worker_client.start()
-
-            # Get task result from worker
-            result = await worker_client.get_task_result(task_id)
-
-            if not result:
-                return {
-                    "task_id": task_id,
-                    "status": "pending",
-                    "progress": 0,
-                    "message": "Task is still processing"
-                }
-
-            response = {
-                "task_id": task_id,
-                "status": result.status if hasattr(result, 'status') else "completed",
-            }
-
-            # Include result if completed
-            if hasattr(result, 'result') and result.result:
-                response.update({
-                    "metrics": result.result.get("metrics"),
-                    "model_path": result.result.get("model_path"),
-                    "feature_importance": result.result.get("feature_importance"),
-                    "experiment_id": result.result.get("experiment_id"),
-                })
-
-            # Include error if failed
-            if hasattr(result, 'error') and result.error:
-                response["error"] = str(result.error)
-                response["status"] = "failed"
-
-            return response
-
-        except HTTPException:
-            raise
-        except Exception as e:
-            raise HTTPException(
-                status_code=500,
-                detail=f"Failed to get training status: {str(e)}"
-            )
-
-    @app.get("/tasks/{task_id}")
-    async def get_task_status(task_id: str):
-        """Get generic task status by task ID."""
-        try:
-            # Start client if not connected
-            if not worker_client._running:
-                await worker_client.start()
-
-            # Get task result
-            result = await worker_client.get_task_result(task_id)
-
-            if not result:
-                return {
-                    "task_id": task_id,
-                    "status": "pending",
-                    "message": "Task is still processing"
-                }
-
-            response = {
-                "task_id": task_id,
-                "status": result.status if hasattr(result, 'status') else "completed",
-            }
-
-            if hasattr(result, 'result') and result.result:
-                response["result"] = result.result
-
-            if hasattr(result, 'error') and result.error:
-                response["error"] = str(result.error)
-                response["status"] = "failed"
-
-            return response
-
-        except HTTPException:
-            raise
-        except Exception as e:
-            raise HTTPException(
-                status_code=500,
-                detail=f"Failed to get task status: {str(e)}"
-            )
-
-    # Prediction endpoint
-    @app.post("/predict")
-    async def predict(request: PredictRequest):
-        """Make predictions with a trained model."""
-        model_path = Path(request.model_path)
-        if not model_path.exists():
-            raise HTTPException(status_code=404, detail="Model not found")
-
-        trainer = AutoXGBTrainer.load(str(model_path))
-        df = pd.DataFrame(request.data)
-        predictions = trainer.predict(df)
-
-        return {
-            "predictions": predictions.tolist() if hasattr(predictions, 'tolist') else list(predictions)
-        }
-
-    # Analysis endpoint
-    @app.post("/analyze")
-    async def analyze_dataset(request: AnalyzeRequest):
-        """Analyze dataset using workers."""
-        if not Path(request.dataset_path).exists():
-            raise HTTPException(status_code=404, detail="Dataset not found")
-
-        try:
-            # Start client if not connected
-            if not worker_client._running:
-                await worker_client.start()
-
-            # Generate unique dataset ID
-            dataset_id = hash(request.dataset_path) % 1000000
-
-            # Submit task to worker
-            task_id = await worker_client.delay(
-                "analyze_dataset_task",
-                dataset_id,
-                request.dataset_path,
-            )
-
-            return {
-                "dataset_id": dataset_id,
-                "task_id": task_id,
-                "status": "queued",
-                "message": "Analysis task submitted to worker"
-            }
-
-        except Exception as e:
-            raise HTTPException(
-                status_code=500,
-                detail=f"Failed to submit analysis task: {str(e)}"
-            )
-
-    # Chat endpoint
-    @app.post("/chat")
-    async def chat(request: ChatRequest):
-        """Process chat message with conversational AI."""
-        assistant = ConversationalAssistant()
-
-        # Load context
-        if request.context.get("dataset_path"):
-            try:
-                df = pd.read_csv(request.context["dataset_path"])
-                assistant.load_dataset(df, request.context.get("dataset_name", "dataset"))
-
-                if request.context.get("target_column"):
-                    assistant.set_target(request.context["target_column"])
-
-                if request.context.get("timestamp_column"):
-                    assistant.set_timestamp(request.context["timestamp_column"])
-            except Exception as e:
-                pass  # Continue without context
-
-        response = assistant.chat(request.message)
-
-        return {
-            "message": response.message,
-            "intent": response.intent.value if hasattr(response.intent, 'value') else str(response.intent),
-            "actions": [
-                {
-                    "label": action.label,
-                    "type": getattr(action, 'type', 'action'),
-                    "href": getattr(action, 'href', None)
-                }
-                for action in response.actions
-            ] if hasattr(response, 'actions') and response.actions else []
-        }
-
-    # SHAP explanations
-    @app.post("/explain")
-    async def explain_prediction(model_path: str, data: List[Dict[str, Any]]):
-        """Generate SHAP explanations."""
-        try:
-            import shap
-        except ImportError:
-            raise HTTPException(
-                status_code=400,
-                detail="SHAP not installed. Run: pip install shap"
-            )
-
-        if not Path(model_path).exists():
-            raise HTTPException(status_code=404, detail="Model not found")
-
-        trainer = AutoXGBTrainer.load(model_path)
-        df = pd.DataFrame(data)
-
-        explainer = shap.TreeExplainer(trainer.model)
-        shap_values = explainer.shap_values(df)
-
-        return {
-            "shap_values": shap_values.tolist() if hasattr(shap_values, 'tolist') else shap_values,
-            "expected_value": float(explainer.expected_value) if isinstance(explainer.expected_value, (int, float)) else list(explainer.expected_value)
-        }
-
-    # Dataset statistics
-    @app.get("/dataset/stats")
-    async def get_dataset_stats(dataset_path: str):
-        """Get detailed dataset statistics."""
-        if not Path(dataset_path).exists():
-            raise HTTPException(status_code=404, detail="Dataset not found")
-
-        df = pd.read_csv(dataset_path)
-
-        return {
-            "rows": len(df),
-            "columns": len(df.columns),
-            "column_names": df.columns.tolist(),
-            "column_types": {col: str(dtype) for col, dtype in df.dtypes.items()},
-            "missing_values": df.isnull().sum().to_dict(),
-            "numeric_stats": df.describe().to_dict() if len(df.select_dtypes(include=[np.number]).columns) > 0 else {},
-        }
-
-    # ============================================================
-    # Pipeline API Endpoints
-    # ============================================================
-
-    # Initialize pipeline engine
-    pipelines_dir = data_path / "pipelines"
-    pipelines_dir.mkdir(exist_ok=True)
-    pipeline_engine = PipelineEngine(output_dir=str(pipelines_dir))
-
-    # Pipeline request models
-    class PipelineStepRequest(BaseModel):
-        id: str
-        name: str
-        step_type: str
-        config: Dict[str, Any] = {}
-        depends_on: List[str] = []
-        description: str = ""
-        optional: bool = False
-
-    class PipelineRequest(BaseModel):
-        name: str
-        description: str = ""
-        steps: List[PipelineStepRequest] = []
-        config: Dict[str, Any] = {}
-        tags: List[str] = []
-
-    class PipelineRunRequest(BaseModel):
-        pipeline_id: str
-        context: Dict[str, Any] = {}
-
-    class TemplateRequest(BaseModel):
-        template_name: str
-        name: Optional[str] = None
-        target_column: str = "target"
-        task: str = "auto"
-        n_trials: int = 50
-        test_size: float = 0.2
-        timestamp_column: Optional[str] = None
-        horizon: int = 30
-        frequency: str = "D"
-
-    # List available templates
-    @app.get("/pipelines/templates")
-    async def list_templates():
-        """List available pipeline templates."""
-        return {
-            "templates": [
-                {
-                    "name": name,
-                    "description": desc,
-                }
-                for name, desc in PipelineTemplates.list_templates().items()
-            ]
-        }
-
-    # Create pipeline from template
-    @app.post("/pipelines/from-template")
-    async def create_from_template(request: TemplateRequest):
-        """Create a pipeline from a template."""
-        try:
-            kwargs = {
-                "target_column": request.target_column,
-                "n_trials": request.n_trials,
-                "test_size": request.test_size,
-            }
-
-            if request.name:
-                kwargs["name"] = request.name
-
-            if request.template_name == "forecasting":
-                kwargs["timestamp_column"] = request.timestamp_column or "date"
-                kwargs["horizon"] = request.horizon
-                kwargs["frequency"] = request.frequency
-            elif request.template_name == "quick_train":
-                kwargs["task"] = request.task
-
-            pipeline = PipelineTemplates.get_template(request.template_name, **kwargs)
-            pipeline_engine.save_pipeline(pipeline)
-
-            return {
-                "id": pipeline.id,
-                "name": pipeline.name,
-                "pipeline": pipeline.to_dict(),
-            }
-
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e))
-
-    # Create custom pipeline
-    @app.post("/pipelines")
-    async def create_pipeline(request: PipelineRequest):
-        """Create a custom pipeline."""
-        from autoxgb.pipelines.models import PipelineStep, StepType
-
-        pipeline = Pipeline(
-            name=request.name,
-            description=request.description,
-            config=request.config,
-            tags=request.tags,
-        )
-
-        for step_data in request.steps:
-            step = PipelineStep(
-                id=step_data.id,
-                name=step_data.name,
-                step_type=StepType(step_data.step_type),
-                config=step_data.config,
-                depends_on=step_data.depends_on,
-                description=step_data.description,
-                optional=step_data.optional,
-            )
-            pipeline.add_step(step)
-
-        # Validate
-        errors = pipeline.validate()
-        if errors:
-            raise HTTPException(status_code=400, detail={"errors": errors})
-
-        pipeline_engine.save_pipeline(pipeline)
-
-        return {
-            "id": pipeline.id,
-            "name": pipeline.name,
-            "pipeline": pipeline.to_dict(),
-        }
-
-    # List pipelines
-    @app.get("/pipelines")
-    async def list_pipelines():
-        """List all saved pipelines."""
-        pipelines = pipeline_engine.list_pipelines()
-        return {
-            "pipelines": [p.to_dict() for p in pipelines]
-        }
-
-    # Get pipeline
-    @app.get("/pipelines/{pipeline_id}")
-    async def get_pipeline(pipeline_id: str):
-        """Get a pipeline by ID."""
-        pipeline = pipeline_engine.load_pipeline(pipeline_id)
-        if not pipeline:
-            raise HTTPException(status_code=404, detail="Pipeline not found")
-        return pipeline.to_dict()
-
-    # Update pipeline
-    @app.put("/pipelines/{pipeline_id}")
-    async def update_pipeline(pipeline_id: str, request: PipelineRequest):
-        """Update a pipeline."""
-        from autoxgb.pipelines.models import PipelineStep, StepType
-
-        existing = pipeline_engine.load_pipeline(pipeline_id)
-        if not existing:
-            raise HTTPException(status_code=404, detail="Pipeline not found")
-
-        # Update fields
-        existing.name = request.name
-        existing.description = request.description
-        existing.config = request.config
-        existing.tags = request.tags
-        existing.steps = []
-
-        for step_data in request.steps:
-            step = PipelineStep(
-                id=step_data.id,
-                name=step_data.name,
-                step_type=StepType(step_data.step_type),
-                config=step_data.config,
-                depends_on=step_data.depends_on,
-                description=step_data.description,
-                optional=step_data.optional,
-            )
-            existing.add_step(step)
-
-        # Validate
-        errors = existing.validate()
-        if errors:
-            raise HTTPException(status_code=400, detail={"errors": errors})
-
-        pipeline_engine.save_pipeline(existing)
-
-        return {
-            "id": existing.id,
-            "pipeline": existing.to_dict(),
-        }
-
-    # Delete pipeline
-    @app.delete("/pipelines/{pipeline_id}")
-    async def delete_pipeline(pipeline_id: str):
-        """Delete a pipeline."""
-        if not pipeline_engine.delete_pipeline(pipeline_id):
-            raise HTTPException(status_code=404, detail="Pipeline not found")
-        return {"status": "deleted", "id": pipeline_id}
-
-    # Run pipeline
-    @app.post("/pipelines/{pipeline_id}/run")
-    async def run_pipeline(pipeline_id: str, context: Dict[str, Any] = None):
-        """Execute a pipeline."""
-        pipeline = pipeline_engine.load_pipeline(pipeline_id)
-        if not pipeline:
-            raise HTTPException(status_code=404, detail="Pipeline not found")
-
-        try:
-            run = pipeline_engine.run(pipeline, context or {})
-            return {
-                "run_id": run.id,
-                "status": run.status.value,
-                "pipeline_id": pipeline_id,
-                "result": run.to_dict(),
-            }
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e))
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
-
-    # Get run status
-    @app.get("/pipelines/runs/{run_id}")
-    async def get_run_status(run_id: str):
-        """Get pipeline run status."""
-        run = pipeline_engine.get_run(run_id)
-        if not run:
-            raise HTTPException(status_code=404, detail="Run not found")
-        return run.to_dict()
-
-    # List runs
-    @app.get("/pipelines/{pipeline_id}/runs")
-    async def list_pipeline_runs(pipeline_id: str):
-        """List runs for a pipeline."""
-        runs = pipeline_engine.list_runs(pipeline_id)
-        return {
-            "runs": [r.to_dict() for r in runs]
-        }
+    @app.get("/health")
+    async def health():
+        return {"status": "healthy", "service": "autoxgb-api"}
+
+    # Mount API router
+    app.include_router(api)
 
     return app
 

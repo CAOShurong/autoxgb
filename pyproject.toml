@@ -45,6 +45,7 @@ dependencies = [
     "fastworker>=0.1.0",
     "fastapi>=0.121.3",
     "uvicorn>=0.38.0",
+    "python-multipart>=0.0.20",
 ]
 
 [project.optional-dependencies]
@@ -52,19 +53,9 @@ connectors = [
     "pyarrow>=14.0.0",
     "sqlalchemy>=2.0.0",
 ]
-ui = [
-    "streamlit>=1.29.0",
-]
-api = [
-    "fastapi>=0.104.0",
-    "uvicorn[standard]>=0.24.0",
-]
 all = [
     "pyarrow>=14.0.0",
     "sqlalchemy>=2.0.0",
-    "streamlit>=1.29.0",
-    "fastapi>=0.104.0",
-    "uvicorn[standard]>=0.24.0",
 ]
 dev = [
     # Testing

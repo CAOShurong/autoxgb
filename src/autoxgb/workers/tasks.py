@@ -13,7 +13,7 @@ import json
 
 from fastworker import task
 from autoxgb import AutoXGBTrainer
-from autoxgb.ui.suggestions import SuggestionsEngine
+from autoxgb.assistant import SuggestionsEngine
 
 
 @task
