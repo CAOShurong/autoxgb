@@ -8,10 +8,10 @@ Usage:
     autoxgb serve --port 8000
 """
 
-from fastapi import FastAPI, HTTPException, BackgroundTasks, UploadFile, File
+from fastapi import FastAPI, HTTPException, UploadFile, File, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Set
 import pandas as pd
 import numpy as np
 import json
@@ -19,11 +19,16 @@ import os
 import tempfile
 from pathlib import Path
 from datetime import datetime
+import asyncio
 
 # AutoXGBoost imports
 from autoxgb import AutoXGBTrainer
 from autoxgb.ui.conversational import ConversationalAssistant
 from autoxgb.ui.suggestions import SuggestionsEngine
+from autoxgb.pipelines import Pipeline, PipelineEngine, PipelineTemplates
+
+# Worker client
+from autoxgb.workers import client as worker_client
 
 
 def create_app(
@@ -63,8 +68,8 @@ def create_app(
     models_dir.mkdir(exist_ok=True)
     datasets_dir.mkdir(exist_ok=True)
 
-    # In-memory state for training jobs
-    training_jobs: Dict[int, Dict[str, Any]] = {}
+    # WebSocket connections for real-time updates
+    active_connections: Set[WebSocket] = set()
 
     # Request/Response models
     class TrainRequest(BaseModel):
@@ -103,38 +108,162 @@ def create_app(
             "docs": "/docs"
         }
 
+    # WebSocket endpoint for real-time updates
+    @app.websocket("/ws")
+    async def websocket_endpoint(websocket: WebSocket):
+        """WebSocket connection for real-time progress updates."""
+        await websocket.accept()
+        active_connections.add(websocket)
+
+        try:
+            while True:
+                # Keep connection alive
+                await websocket.receive_text()
+        except WebSocketDisconnect:
+            active_connections.remove(websocket)
+
+    async def broadcast_progress(experiment_id: int, data: Dict[str, Any]):
+        """Broadcast progress to all connected WebSocket clients."""
+        message = {
+            "type": "training_progress",
+            "experimentId": experiment_id,
+            **data
+        }
+
+        disconnected = set()
+        for connection in active_connections:
+            try:
+                await connection.send_json(message)
+            except Exception:
+                disconnected.add(connection)
+
+        # Clean up disconnected clients
+        active_connections.difference_update(disconnected)
+
     # Training endpoints
     @app.post("/train")
-    async def train_model(request: TrainRequest, background_tasks: BackgroundTasks):
-        """Start model training in the background."""
-        training_jobs[request.experiment_id] = {
-            "status": "running",
-            "progress": 0,
-            "metrics": None,
-            "model_path": None,
-            "started_at": datetime.now().isoformat(),
-        }
+    async def train_model(request: TrainRequest):
+        """Start model training using workers."""
+        try:
+            # Start client if not connected
+            if not worker_client._running:
+                await worker_client.start()
 
-        background_tasks.add_task(
-            run_training,
-            request.experiment_id,
-            request,
-            training_jobs,
-            models_dir
-        )
+            # Submit task to worker
+            task_id = await worker_client.delay(
+                "train_model_task",
+                request.experiment_id,
+                request.dataset_path,
+                request.target_column,
+                request.task or "auto",
+                request.timestamp_column,
+                request.n_trials,
+                request.test_size,
+                request.horizon,
+                request.frequency,
+                str(models_dir),
+            )
 
-        return {
-            "experiment_id": request.experiment_id,
-            "status": "running"
-        }
+            return {
+                "experiment_id": request.experiment_id,
+                "task_id": task_id,
+                "status": "queued",
+                "message": "Training task submitted to worker"
+            }
 
-    @app.get("/train/{experiment_id}/status")
-    async def get_training_status(experiment_id: int):
-        """Get training job status."""
-        if experiment_id not in training_jobs:
-            raise HTTPException(status_code=404, detail="Experiment not found")
+        except Exception as e:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to submit training task: {str(e)}"
+            )
 
-        return training_jobs[experiment_id]
+    @app.get("/train/{task_id}/status")
+    async def get_training_status(task_id: str):
+        """Get training job status from worker."""
+        try:
+            # Start client if not connected
+            if not worker_client._running:
+                await worker_client.start()
+
+            # Get task result from worker
+            result = await worker_client.get_task_result(task_id)
+
+            if not result:
+                return {
+                    "task_id": task_id,
+                    "status": "pending",
+                    "progress": 0,
+                    "message": "Task is still processing"
+                }
+
+            response = {
+                "task_id": task_id,
+                "status": result.status if hasattr(result, 'status') else "completed",
+            }
+
+            # Include result if completed
+            if hasattr(result, 'result') and result.result:
+                response.update({
+                    "metrics": result.result.get("metrics"),
+                    "model_path": result.result.get("model_path"),
+                    "feature_importance": result.result.get("feature_importance"),
+                    "experiment_id": result.result.get("experiment_id"),
+                })
+
+            # Include error if failed
+            if hasattr(result, 'error') and result.error:
+                response["error"] = str(result.error)
+                response["status"] = "failed"
+
+            return response
+
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to get training status: {str(e)}"
+            )
+
+    @app.get("/tasks/{task_id}")
+    async def get_task_status(task_id: str):
+        """Get generic task status by task ID."""
+        try:
+            # Start client if not connected
+            if not worker_client._running:
+                await worker_client.start()
+
+            # Get task result
+            result = await worker_client.get_task_result(task_id)
+
+            if not result:
+                return {
+                    "task_id": task_id,
+                    "status": "pending",
+                    "message": "Task is still processing"
+                }
+
+            response = {
+                "task_id": task_id,
+                "status": result.status if hasattr(result, 'status') else "completed",
+            }
+
+            if hasattr(result, 'result') and result.result:
+                response["result"] = result.result
+
+            if hasattr(result, 'error') and result.error:
+                response["error"] = str(result.error)
+                response["status"] = "failed"
+
+            return response
+
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to get task status: {str(e)}"
+            )
 
     # Prediction endpoint
     @app.post("/predict")
@@ -155,26 +284,37 @@ def create_app(
     # Analysis endpoint
     @app.post("/analyze")
     async def analyze_dataset(request: AnalyzeRequest):
-        """Analyze dataset and return suggestions."""
+        """Analyze dataset using workers."""
         if not Path(request.dataset_path).exists():
             raise HTTPException(status_code=404, detail="Dataset not found")
 
-        df = pd.read_csv(request.dataset_path)
-        engine = SuggestionsEngine()
-        suggestions = engine.analyze(df, target_col=request.target_column)
+        try:
+            # Start client if not connected
+            if not worker_client._running:
+                await worker_client.start()
 
-        formatted = []
-        for suggestion in suggestions:
-            formatted.append({
-                "category": suggestion.category.value if hasattr(suggestion.category, 'value') else str(suggestion.category),
-                "priority": suggestion.priority.name if hasattr(suggestion.priority, 'name') else str(suggestion.priority),
-                "title": suggestion.title,
-                "description": suggestion.description,
-                "action": getattr(suggestion, 'action', None),
-                "impact": getattr(suggestion, 'impact', None),
-            })
+            # Generate unique dataset ID
+            dataset_id = hash(request.dataset_path) % 1000000
 
-        return {"suggestions": formatted}
+            # Submit task to worker
+            task_id = await worker_client.delay(
+                "analyze_dataset_task",
+                dataset_id,
+                request.dataset_path,
+            )
+
+            return {
+                "dataset_id": dataset_id,
+                "task_id": task_id,
+                "status": "queued",
+                "message": "Analysis task submitted to worker"
+            }
+
+        except Exception as e:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to submit analysis task: {str(e)}"
+            )
 
     # Chat endpoint
     @app.post("/chat")
@@ -255,107 +395,239 @@ def create_app(
             "numeric_stats": df.describe().to_dict() if len(df.select_dtypes(include=[np.number]).columns) > 0 else {},
         }
 
-    return app
+    # ============================================================
+    # Pipeline API Endpoints
+    # ============================================================
 
+    # Initialize pipeline engine
+    pipelines_dir = data_path / "pipelines"
+    pipelines_dir.mkdir(exist_ok=True)
+    pipeline_engine = PipelineEngine(output_dir=str(pipelines_dir))
 
-async def run_training(
-    experiment_id: int,
-    request,
-    training_jobs: Dict,
-    models_dir: Path
-):
-    """Execute model training."""
-    import time
-    from sklearn.metrics import (
-        accuracy_score, f1_score, precision_score, recall_score,
-        mean_squared_error, mean_absolute_error, r2_score
-    )
+    # Pipeline request models
+    class PipelineStepRequest(BaseModel):
+        id: str
+        name: str
+        step_type: str
+        config: Dict[str, Any] = {}
+        depends_on: List[str] = []
+        description: str = ""
+        optional: bool = False
 
-    start_time = time.time()
-    job = training_jobs[experiment_id]
+    class PipelineRequest(BaseModel):
+        name: str
+        description: str = ""
+        steps: List[PipelineStepRequest] = []
+        config: Dict[str, Any] = {}
+        tags: List[str] = []
 
-    try:
-        df = pd.read_csv(request.dataset_path)
+    class PipelineRunRequest(BaseModel):
+        pipeline_id: str
+        context: Dict[str, Any] = {}
 
-        # Determine task
-        task = request.task
-        if not task:
-            n_unique = df[request.target_column].nunique()
-            task = "classification" if n_unique <= 20 else "regression"
+    class TemplateRequest(BaseModel):
+        template_name: str
+        name: Optional[str] = None
+        target_column: str = "target"
+        task: str = "auto"
+        n_trials: int = 50
+        test_size: float = 0.2
+        timestamp_column: Optional[str] = None
+        horizon: int = 30
+        frequency: str = "D"
 
-        trainer = AutoXGBTrainer(task=task, n_trials=request.n_trials)
+    # List available templates
+    @app.get("/pipelines/templates")
+    async def list_templates():
+        """List available pipeline templates."""
+        return {
+            "templates": [
+                {
+                    "name": name,
+                    "description": desc,
+                }
+                for name, desc in PipelineTemplates.list_templates().items()
+            ]
+        }
 
-        if task == "forecasting":
-            trainer.fit_temporal(
-                data=df,
-                timestamp_col=request.timestamp_column,
-                target_col=request.target_column,
-                horizon=request.horizon,
-                frequency=request.frequency
-            )
-
-            forecast = trainer.predict_temporal(
-                steps=request.horizon,
-                return_intervals=True
-            )
-
-            metrics = {
-                "horizon": request.horizon,
-                "has_intervals": "lower_bound" in forecast
+    # Create pipeline from template
+    @app.post("/pipelines/from-template")
+    async def create_from_template(request: TemplateRequest):
+        """Create a pipeline from a template."""
+        try:
+            kwargs = {
+                "target_column": request.target_column,
+                "n_trials": request.n_trials,
+                "test_size": request.test_size,
             }
-            feature_importance = []
 
-        else:
-            X = df.drop(columns=[request.target_column])
-            y = df[request.target_column]
+            if request.name:
+                kwargs["name"] = request.name
 
-            trainer.fit(X, y)
-            predictions = trainer.predict(X)
+            if request.template_name == "forecasting":
+                kwargs["timestamp_column"] = request.timestamp_column or "date"
+                kwargs["horizon"] = request.horizon
+                kwargs["frequency"] = request.frequency
+            elif request.template_name == "quick_train":
+                kwargs["task"] = request.task
 
-            if task == "classification":
-                metrics = {
-                    "accuracy": float(accuracy_score(y, predictions)),
-                    "f1_score": float(f1_score(y, predictions, average='weighted')),
-                    "precision": float(precision_score(y, predictions, average='weighted')),
-                    "recall": float(recall_score(y, predictions, average='weighted'))
-                }
-            else:
-                metrics = {
-                    "rmse": float(np.sqrt(mean_squared_error(y, predictions))),
-                    "mae": float(mean_absolute_error(y, predictions)),
-                    "r2_score": float(r2_score(y, predictions))
-                }
+            pipeline = PipelineTemplates.get_template(request.template_name, **kwargs)
+            pipeline_engine.save_pipeline(pipeline)
 
-            # Feature importance
-            feature_importance = []
-            if hasattr(trainer.model, 'get_booster'):
-                booster = trainer.model.get_booster()
-                importance_dict = booster.get_score(importance_type='gain')
-                feature_importance = [
-                    {"feature": k, "importance": v}
-                    for k, v in sorted(importance_dict.items(), key=lambda x: x[1], reverse=True)
-                ][:10]
+            return {
+                "id": pipeline.id,
+                "name": pipeline.name,
+                "pipeline": pipeline.to_dict(),
+            }
 
-        # Save model
-        model_path = models_dir / f"model_{experiment_id}.pkl"
-        trainer.save(str(model_path))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
 
-        duration = int(time.time() - start_time)
-        job.update({
-            "status": "completed",
-            "metrics": metrics,
-            "model_path": str(model_path),
-            "feature_importance": feature_importance,
-            "duration": duration,
-            "completed_at": datetime.now().isoformat()
-        })
+    # Create custom pipeline
+    @app.post("/pipelines")
+    async def create_pipeline(request: PipelineRequest):
+        """Create a custom pipeline."""
+        from autoxgb.pipelines.models import PipelineStep, StepType
 
-    except Exception as e:
-        job.update({
-            "status": "failed",
-            "error": str(e),
-            "completed_at": datetime.now().isoformat()
-        })
+        pipeline = Pipeline(
+            name=request.name,
+            description=request.description,
+            config=request.config,
+            tags=request.tags,
+        )
+
+        for step_data in request.steps:
+            step = PipelineStep(
+                id=step_data.id,
+                name=step_data.name,
+                step_type=StepType(step_data.step_type),
+                config=step_data.config,
+                depends_on=step_data.depends_on,
+                description=step_data.description,
+                optional=step_data.optional,
+            )
+            pipeline.add_step(step)
+
+        # Validate
+        errors = pipeline.validate()
+        if errors:
+            raise HTTPException(status_code=400, detail={"errors": errors})
+
+        pipeline_engine.save_pipeline(pipeline)
+
+        return {
+            "id": pipeline.id,
+            "name": pipeline.name,
+            "pipeline": pipeline.to_dict(),
+        }
+
+    # List pipelines
+    @app.get("/pipelines")
+    async def list_pipelines():
+        """List all saved pipelines."""
+        pipelines = pipeline_engine.list_pipelines()
+        return {
+            "pipelines": [p.to_dict() for p in pipelines]
+        }
+
+    # Get pipeline
+    @app.get("/pipelines/{pipeline_id}")
+    async def get_pipeline(pipeline_id: str):
+        """Get a pipeline by ID."""
+        pipeline = pipeline_engine.load_pipeline(pipeline_id)
+        if not pipeline:
+            raise HTTPException(status_code=404, detail="Pipeline not found")
+        return pipeline.to_dict()
+
+    # Update pipeline
+    @app.put("/pipelines/{pipeline_id}")
+    async def update_pipeline(pipeline_id: str, request: PipelineRequest):
+        """Update a pipeline."""
+        from autoxgb.pipelines.models import PipelineStep, StepType
+
+        existing = pipeline_engine.load_pipeline(pipeline_id)
+        if not existing:
+            raise HTTPException(status_code=404, detail="Pipeline not found")
+
+        # Update fields
+        existing.name = request.name
+        existing.description = request.description
+        existing.config = request.config
+        existing.tags = request.tags
+        existing.steps = []
+
+        for step_data in request.steps:
+            step = PipelineStep(
+                id=step_data.id,
+                name=step_data.name,
+                step_type=StepType(step_data.step_type),
+                config=step_data.config,
+                depends_on=step_data.depends_on,
+                description=step_data.description,
+                optional=step_data.optional,
+            )
+            existing.add_step(step)
+
+        # Validate
+        errors = existing.validate()
+        if errors:
+            raise HTTPException(status_code=400, detail={"errors": errors})
+
+        pipeline_engine.save_pipeline(existing)
+
+        return {
+            "id": existing.id,
+            "pipeline": existing.to_dict(),
+        }
+
+    # Delete pipeline
+    @app.delete("/pipelines/{pipeline_id}")
+    async def delete_pipeline(pipeline_id: str):
+        """Delete a pipeline."""
+        if not pipeline_engine.delete_pipeline(pipeline_id):
+            raise HTTPException(status_code=404, detail="Pipeline not found")
+        return {"status": "deleted", "id": pipeline_id}
+
+    # Run pipeline
+    @app.post("/pipelines/{pipeline_id}/run")
+    async def run_pipeline(pipeline_id: str, context: Dict[str, Any] = None):
+        """Execute a pipeline."""
+        pipeline = pipeline_engine.load_pipeline(pipeline_id)
+        if not pipeline:
+            raise HTTPException(status_code=404, detail="Pipeline not found")
+
+        try:
+            run = pipeline_engine.run(pipeline, context or {})
+            return {
+                "run_id": run.id,
+                "status": run.status.value,
+                "pipeline_id": pipeline_id,
+                "result": run.to_dict(),
+            }
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
+
+    # Get run status
+    @app.get("/pipelines/runs/{run_id}")
+    async def get_run_status(run_id: str):
+        """Get pipeline run status."""
+        run = pipeline_engine.get_run(run_id)
+        if not run:
+            raise HTTPException(status_code=404, detail="Run not found")
+        return run.to_dict()
+
+    # List runs
+    @app.get("/pipelines/{pipeline_id}/runs")
+    async def list_pipeline_runs(pipeline_id: str):
+        """List runs for a pipeline."""
+        runs = pipeline_engine.list_runs(pipeline_id)
+        return {
+            "runs": [r.to_dict() for r in runs]
+        }
+
+    return app
 
 
 # Default app instance

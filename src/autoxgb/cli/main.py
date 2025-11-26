@@ -551,5 +551,64 @@ def forecast(
     console.print("\n[bold green]✨ Forecasting completed successfully![/bold green]")
 
 
+@app.command()
+def worker(
+    workers: int = typer.Option(4, "--workers", "-w", help="Number of worker processes"),
+    socket_url: str = typer.Option(
+        "ipc:///tmp/autoxgb-worker.sock",
+        "--socket",
+        "-s",
+        help="IPC socket URL for communication",
+    ),
+    websocket_port: int = typer.Option(
+        8001, "--ws-port", help="WebSocket port for progress notifications"
+    ),
+) -> None:
+    """
+    Start the AutoXGBoost worker for background task processing.
+
+    The worker handles long-running ML tasks like training, hyperparameter tuning,
+    and batch predictions. It communicates with the API server via IPC sockets
+    and sends progress updates via WebSocket.
+
+    Example:
+        autoxgb worker --workers 4 --ws-port 8001
+    """
+    console.print(
+        Panel.fit(
+            "[bold cyan]AutoXGBoost Worker[/bold cyan]",
+            subtitle="FastWorker Task Queue",
+        )
+    )
+
+    console.print(f"\n[green]✓[/green] Workers: {workers}")
+    console.print(f"[green]✓[/green] Socket: {socket_url}")
+    console.print(f"[green]✓[/green] WebSocket port: {websocket_port}")
+
+    console.print("\n[yellow]⚙[/yellow]  Starting worker...")
+
+    try:
+        from autoxgb.workers import worker_app
+
+        # Update configuration
+        worker_app.config.workers = workers
+        worker_app.config.socket_url = socket_url
+        worker_app.config.websocket_port = websocket_port
+
+        console.print("[green]✓[/green] Worker configured")
+        console.print("\n[bold]🚀 Worker is running![/bold]")
+        console.print("[dim]Press Ctrl+C to stop[/dim]\n")
+
+        # Start worker (blocking)
+        worker_app.run()
+
+    except KeyboardInterrupt:
+        console.print("\n\n[yellow]⚠[/yellow]  Shutting down worker...")
+        console.print("[green]✓[/green] Worker stopped")
+    except Exception as e:
+        console.print(f"\n[red]✗[/red] Worker error: {e}")
+        raise typer.Exit(code=1)
+
+
 if __name__ == "__main__":
     app()
