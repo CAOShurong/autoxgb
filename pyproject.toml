@@ -76,8 +76,8 @@ dev = [
 autoxgb = "autoxgb.cli.main:app"
 
 [project.urls]
-Homepage = "https://github.com/dipankar/autoxgb"
-Repository = "https://github.com/dipankar/autoxgb"
+Homepage = "https://github.com/esploro-group/autoxgb"
+Repository = "https://github.com/esploro-group/autoxgb"
 
 [build-system]
 requires = ["hatchling"]

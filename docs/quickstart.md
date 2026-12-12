@@ -12,7 +12,7 @@ Get started with AutoXGBoost in 5 minutes!
 
 ```bash
 # Clone the repository
-git clone https://github.com/dipankar/autoxgb.git
+git clone https://github.com/esploro-group/autoxgb.git
 cd autoxgb
 
 # Install with Poetry
@@ -345,8 +345,8 @@ splitter = TimeSeriesSplitter(n_splits=3)  # Needs ~4x test_size samples
 
 - **Documentation**: See `README.md` and `docs/` directory
 - **Examples**: Check `examples/` directory
-- **Issues**: Report bugs on [GitHub Issues](https://github.com/dipankar/autoxgb/issues)
-- **Discussions**: Ask questions in [GitHub Discussions](https://github.com/dipankar/autoxgb/discussions)
+- **Issues**: Report bugs on [GitHub Issues](https://github.com/esploro-group/autoxgb/issues)
+- **Discussions**: Ask questions in [GitHub Discussions](https://github.com/esploro-group/autoxgb/discussions)
 
 ## What's Next?
 

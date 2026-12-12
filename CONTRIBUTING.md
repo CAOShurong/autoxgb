@@ -6,7 +6,7 @@ Thank you for your interest in contributing to AutoXGBoost! This document provid
 
 1. **Fork the repository** and clone your fork:
    ```bash
-   git clone https://github.com/YOUR_USERNAME/autoxgb.git
+   git clone https://github.com/esploro-group/autoxgb.git
    cd autoxgb
    ```
 
@@ -202,9 +202,9 @@ Current development focuses on:
 
 ## Getting Help
 
-- **Questions?** Open a [GitHub Discussion](https://github.com/dipankar/autoxgb/discussions)
-- **Bug reports?** Create an [Issue](https://github.com/dipankar/autoxgb/issues)
-- **Feature requests?** Use [Issue Templates](https://github.com/dipankar/autoxgb/issues/new/choose)
+- **Questions?** Open a [GitHub Discussion](https://github.com/esploro-group/autoxgb/discussions)
+- **Bug reports?** Create an [Issue](https://github.com/esploro-group/autoxgb/issues)
+- **Feature requests?** Use [Issue Templates](https://github.com/esploro-group/autoxgb/issues/new/choose)
 
 ## Code of Conduct
 

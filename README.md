@@ -1,6 +1,17 @@
 # AutoXGBoost
 
-AutoXGBoost is an AutoML engine built around XGBoost for structured data. It combines automated data preparation, hyperparameter tuning, explainability, and lifecycle management so teams can go from raw datasets to production-ready models without deep ML expertise.
+**AutoML for financial tabular data, built around XGBoost.**
+
+Most of the data that matters in finance is tabular: factor panels, fundamentals, credit files, transaction streams. AutoXGBoost takes a raw dataset to a model you can validate, explain and defend. It handles data preparation, Optuna hyperparameter search, **walk-forward validation** for time-ordered data, SHAP explanations and generated model cards.
+
+It is maintained by [Esploro](https://www.esploro.group), which uses it for signal and classification work alongside [sigc](https://github.com/esploro-group/sigc).
+
+### Built for finance work
+
+- **No look-ahead in validation.** Walk-forward and expanding-window splits (`autoxgb.temporal.WalkForwardValidator`), so a backtest never trains on its own future.
+- **Domain templates.** `finance_credit_scoring` and `finance_fraud_detection` come with feature engineering, class-imbalance handling and a built-in compliance check.
+- **Explainable by default.** SHAP analysis and a model card for every model, so a risk or model-validation reviewer can see why it predicts what it does.
+- **Forecasting.** Lag generation, seasonal decomposition and multi-horizon predictions for time series.
 
 ## Features
 
@@ -16,7 +27,7 @@ AutoXGBoost is an AutoML engine built around XGBoost for structured data. It com
 
 ```bash
 # Clone the repository
-git clone https://github.com/dipankar/autoxgb.git
+git clone https://github.com/esploro-group/autoxgb.git
 cd autoxgb
 
 # Install with uv

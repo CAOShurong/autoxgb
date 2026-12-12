@@ -545,8 +545,8 @@ A: Data stays local on your machine. No uploads to external services (unless you
 
 - **Documentation**: [STAGE6_DESIGN.md](STAGE6_DESIGN.md)
 - **Examples**: [examples/stage6_demo.py](examples/stage6_demo.py)
-- **Issues**: [GitHub Issues](https://github.com/yourusername/autoxgb/issues)
-- **Discussions**: [GitHub Discussions](https://github.com/yourusername/autoxgb/discussions)
+- **Issues**: [GitHub Issues](https://github.com/esploro-group/autoxgb/issues)
+- **Discussions**: [GitHub Discussions](https://github.com/esploro-group/autoxgb/discussions)
 
 ---
 

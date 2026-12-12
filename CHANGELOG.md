@@ -606,7 +606,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Links
 
-- [GitHub Repository](https://github.com/dipankar/autoxgb)
-- [Documentation](https://github.com/dipankar/autoxgb/tree/main/docs)
-- [Issue Tracker](https://github.com/dipankar/autoxgb/issues)
-- [Roadmap](https://github.com/dipankar/autoxgb/blob/main/docs/roadmap.md)
+- [GitHub Repository](https://github.com/esploro-group/autoxgb)
+- [Documentation](https://github.com/esploro-group/autoxgb/tree/main/docs)
+- [Issue Tracker](https://github.com/esploro-group/autoxgb/issues)
+- [Roadmap](https://github.com/esploro-group/autoxgb/blob/main/docs/roadmap.md)
