@@ -13,7 +13,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional, Dict, Any, List, Set
 import pandas as pd
-import numpy as np
 import json
 import os
 import shutil
@@ -21,13 +20,12 @@ import uuid
 import sqlite3
 from pathlib import Path
 from datetime import datetime
-import asyncio
 import threading
 
 # AutoXGBoost imports
 from autoxgb import AutoXGBTrainer
 from autoxgb.assistant import ConversationalAssistant, SuggestionsEngine
-from autoxgb.pipelines import Pipeline, PipelineEngine, PipelineTemplates
+from autoxgb.pipelines import PipelineEngine, PipelineTemplates
 
 
 def create_app(
@@ -60,7 +58,7 @@ def create_app(
     datasets_dir = data_path / "datasets"
     db_path = data_path / "autoxgb.db"
 
-    data_path.mkdir(exist_ok=True)
+    data_path.mkdir(parents=True, exist_ok=True)
     models_dir.mkdir(exist_ok=True)
     datasets_dir.mkdir(exist_ok=True)
 
@@ -531,12 +529,14 @@ def create_app(
                 request.test_size,
                 get_db,
                 models_dir,
+                time_column=request.timestamp_column,
             )
 
         background_tasks.add_task(run_training)
 
         return {
             "id": experiment_id,
+            "name": request.name,
             "status": "running",
             "message": "Training started"
         }
@@ -550,6 +550,7 @@ def create_app(
         test_size: float,
         get_db_func,
         models_dir_path,
+        time_column: Optional[str] = None,
     ):
         """Run training for an experiment (synchronous)."""
         conn = get_db_func()
@@ -584,14 +585,22 @@ def create_app(
 
             update_progress(20, f"Training {actual_task} model...")
 
-            # Train
+            # Train (walk-forward validation when a time column is given)
             trainer = AutoXGBTrainer(
                 task=actual_task,
                 n_trials=n_trials,
-                test_size=test_size,
+                time_column=time_column or None,
             )
 
-            trainer.fit(X, y)
+            def on_trial(p: Dict[str, Any]):
+                pct = 20 + int(60 * p["trial"] / max(1, p["n_trials"]))
+                best = p.get("best_value")
+                best_txt = f", best {p['metric']} {abs(best):.4f}" if best is not None else ""
+                update_progress(
+                    pct, f"Optuna trial {p['trial']}/{p['n_trials']}{best_txt}"
+                )
+
+            trainer.fit(X, y, test_size=test_size, progress_callback=on_trial)
 
             update_progress(80, "Evaluating model...")
 
@@ -602,23 +611,44 @@ def create_app(
             model_path = models_dir_path / f"experiment_{experiment_id}.pkl"
             trainer.save(str(model_path))
 
-            update_progress(90, "Getting feature importance...")
+            update_progress(90, "Computing SHAP feature importance...")
 
-            # Get feature importance from the XGBoost model
+            # Mean |SHAP| on the held-out rows; fall back to XGBoost gain importance
             feature_importance = []
-            if trainer.model is not None and trainer.feature_names:
-                try:
+            try:
+                from autoxgb.explainability.shap_analyzer import SHAPAnalyzer
+
+                X_hold = trainer.preprocessor.transform(trainer.holdout_features_)
+                if len(X_hold) > 500:
+                    X_hold = X_hold.sample(n=500, random_state=0)
+                analyzer = SHAPAnalyzer(trainer.model).fit(X_hold)
+                analyzer.explain(X_hold)
+                imp = analyzer.get_feature_importance().head(20)
+                feature_importance = [
+                    {"feature": r.feature, "importance": float(r.importance), "kind": "mean_abs_shap"}
+                    for r in imp.itertuples()
+                ]
+            except Exception:
+                if trainer.model is not None and trainer.feature_names:
                     importances = trainer.model.feature_importances_
                     feature_importance = [
-                        {"feature": name, "importance": float(imp)}
+                        {"feature": name, "importance": float(imp), "kind": "gain"}
                         for name, imp in sorted(
                             zip(trainer.feature_names, importances),
                             key=lambda x: x[1],
-                            reverse=True
+                            reverse=True,
                         )[:20]
                     ]
-                except Exception:
-                    pass
+
+            # Validation scheme + walk-forward folds live in the experiment config
+            row = c.execute("SELECT config FROM experiments WHERE id = ?", (experiment_id,)).fetchone()
+            config = json.loads(row["config"]) if row and row["config"] else {}
+            config["validation"] = trainer.validation_summary()
+            config["walk_forward"] = trainer.walk_forward_results
+            c.execute(
+                "UPDATE experiments SET config = ? WHERE id = ?",
+                (json.dumps(config, default=str), experiment_id),
+            )
 
             update_progress(95, "Saving results...")
 
@@ -660,6 +690,75 @@ def create_app(
 
         finally:
             conn.close()
+
+    @api.get("/experiments/{experiment_id}/model-card")
+    async def get_model_card(experiment_id: int):
+        """Generate a Markdown model card for a completed experiment."""
+        from autoxgb.reporting.model_card import ModelCardGenerator
+
+        conn = get_db()
+        row = conn.execute(
+            """
+            SELECT e.*, d.name as dataset_name, d.rows as dataset_rows
+            FROM experiments e LEFT JOIN datasets d ON e.dataset_id = d.id
+            WHERE e.id = ?
+            """,
+            (experiment_id,),
+        ).fetchone()
+        conn.close()
+        if not row:
+            raise HTTPException(status_code=404, detail="Experiment not found")
+        if row["status"] != "completed" or not row["model_path"]:
+            raise HTTPException(status_code=409, detail="Experiment has not completed")
+
+        trainer = AutoXGBTrainer.load(row["model_path"])
+        config = json.loads(row["config"]) if row["config"] else {}
+        metrics = json.loads(row["metrics"]) if row["metrics"] else {}
+        importance = json.loads(row["feature_importance"]) if row["feature_importance"] else []
+        validation = config.get("validation") or {}
+        wf = config.get("walk_forward")
+
+        card = ModelCardGenerator(
+            model_name=row["name"],
+            model_version=f"experiment-{experiment_id}",
+            model_type="XGBoost (AutoXGBoost)",
+            task_type=row["task"] or trainer.task,
+        )
+        card.add_training_details(
+            n_samples=int(row["dataset_rows"] or 0),
+            n_features=len(trainer.feature_names or []),
+            validation_strategy=validation.get("description", "holdout"),
+            test_size=float(config.get("test_size", 0.2)),
+        )
+        card.add_performance_metrics(
+            {k: v for k, v in metrics.items() if isinstance(v, (int, float))},
+            dataset=validation.get("holdout_label", "holdout"),
+        )
+        if wf:
+            card.add_performance_metrics(
+                {f"{k} (mean of {wf['n_splits']} folds)": v for k, v in wf["mean"].items()},
+                dataset="walk-forward",
+            )
+        card.add_feature_info(
+            feature_names=trainer.feature_names or [],
+            feature_importance={f["feature"]: f["importance"] for f in importance},
+        )
+        card.add_hyperparameters(trainer.best_params or {})
+        card.add_intended_use([
+            f"Decision support for predicting `{row['target_column']}` on data like "
+            f"`{row['dataset_name']}`. Outputs should be reviewed by a qualified person.",
+        ])
+        card.add_limitations([
+            "Metrics are historical estimates on the validation scheme above, not guarantees.",
+            "Re-validate after any change in data source, population or market regime.",
+        ])
+        text = card.generate()
+        if importance and importance[0].get("kind") == "mean_abs_shap":
+            text = text.replace(
+                "### Top 10 Most Important Features",
+                "### Top 10 Most Important Features (mean |SHAP| on held-out rows)",
+            )
+        return {"experiment_id": experiment_id, "markdown": text}
 
     @api.delete("/experiments/{experiment_id}")
     async def delete_experiment(experiment_id: int):
@@ -903,18 +1002,32 @@ def create_app(
     return app
 
 
-# Default app instance
-app = create_app()
+def get_app() -> FastAPI:
+    """App factory used by ``autoxgb serve`` (reads ``AUTOXGB_DATA_DIR``)."""
+    return create_app(data_dir=os.environ.get("AUTOXGB_DATA_DIR", "./data"))
 
 
-def run_server(host: str = "0.0.0.0", port: int = 8000, reload: bool = False):
+def __getattr__(name: str):
+    # Lazily build the default ``app`` so importing this module has no side effects
+    # (it used to create ./data in whatever directory it was imported from).
+    if name == "app":
+        return get_app()
+    raise AttributeError(name)
+
+
+def run_server(
+    host: str = "127.0.0.1", port: int = 8000, reload: bool = False, data_dir: str = "./data"
+):
     """Run the API server."""
     import uvicorn
+
+    os.environ["AUTOXGB_DATA_DIR"] = str(data_dir)
     uvicorn.run(
-        "autoxgb.api.server:app",
+        "autoxgb.api.server:get_app",
+        factory=True,
         host=host,
         port=port,
-        reload=reload
+        reload=reload,
     )
 
 

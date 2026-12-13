@@ -46,34 +46,23 @@
             </div>
           </div>
 
-          <!-- Forecasting Options -->
-          <template v-if="config.task === 'forecasting'">
-            <div>
-              <label class="block text-sm font-medium mb-2">Timestamp Column</label>
-              <select v-model="config.timestampColumn" class="input">
-                <option :value="null">Select timestamp</option>
-                <option v-for="col in selectedDatasetColumns" :key="col" :value="col">
-                  {{ col }}
-                </option>
-              </select>
-            </div>
-
-            <div class="grid grid-cols-2 gap-4">
-              <div>
-                <label class="block text-sm font-medium mb-2">Horizon</label>
-                <input v-model.number="config.horizon" type="number" class="input" min="1" />
-              </div>
-              <div>
-                <label class="block text-sm font-medium mb-2">Frequency</label>
-                <select v-model="config.frequency" class="input">
-                  <option value="D">Daily</option>
-                  <option value="W">Weekly</option>
-                  <option value="M">Monthly</option>
-                  <option value="H">Hourly</option>
-                </select>
-              </div>
-            </div>
-          </template>
+          <!-- Time column: walk-forward validation -->
+          <div v-if="config.targetColumn">
+            <label class="block text-sm font-medium mb-2">
+              Time column <span class="text-gray-400 font-normal">(optional)</span>
+            </label>
+            <select v-model="config.timestampColumn" class="input" data-testid="time-column">
+              <option :value="null">None (random holdout)</option>
+              <option v-for="col in selectedDatasetColumns" :key="col" :value="col">
+                {{ col }}
+              </option>
+            </select>
+            <p class="text-xs text-gray-500 mt-1">
+              Rows are ordered by this column. Hyperparameters are tuned on expanding-window
+              walk-forward folds and the most recent rows are held out, so the model is never
+              validated on data older than what it was trained on.
+            </p>
+          </div>
 
           <!-- Hyperparameter Trials -->
           <div>
@@ -86,7 +75,7 @@
               min="10"
               max="200"
               step="10"
-              class="w-full"
+              class="w-full accent-primary-700"
             />
             <div class="flex justify-between text-xs text-gray-500 mt-1">
               <span>10 (faster)</span>
@@ -105,7 +94,7 @@
               min="0.1"
               max="0.4"
               step="0.05"
-              class="w-full"
+              class="w-full accent-primary-700"
             />
           </div>
 
@@ -185,7 +174,7 @@
               ></div>
             </div>
             <p class="text-xs text-gray-500 mt-2">
-              Trial {{ currentTrial }} of {{ config.nTrials }}
+              {{ statusMessage || `Trial ${currentTrial} of ${config.nTrials}` }}
             </p>
           </div>
 
@@ -246,7 +235,6 @@ import { useDatasetsStore } from '@/stores/datasets'
 import { useExperimentsStore } from '@/stores/experiments'
 import { useTrainingStore } from '@/stores/training'
 import { useUIStore } from '@/stores/ui'
-import { websocketService } from '@/services/websocket'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { PlayCircleIcon, ClockIcon } from '@heroicons/vue/24/outline'
 
@@ -261,7 +249,6 @@ const training = ref(false)
 const trainingProgress = ref(0)
 const currentTrial = ref(0)
 const pollInterval = ref<number | null>(null)
-const useWebSocket = ref(true) // Toggle between WebSocket and polling
 const wsUnsubscribe = ref<(() => void) | null>(null)
 
 const config = reactive({
@@ -276,7 +263,8 @@ const config = reactive({
   name: '',
 })
 
-const taskOptions = ['Auto-detect', 'classification', 'regression', 'forecasting']
+const taskOptions = ['Auto-detect', 'classification', 'regression']
+const statusMessage = ref('')
 
 const selectedDataset = computed(() => {
   return datasetsStore.datasets.find((d) => d.id === config.datasetId)
@@ -288,8 +276,7 @@ const selectedDatasetColumns = computed(() => {
 })
 
 const canTrain = computed(() => {
-  return config.datasetId && config.targetColumn && config.name &&
-    (config.task !== 'forecasting' || config.timestampColumn)
+  return config.datasetId && config.targetColumn && config.name
 })
 
 async function onDatasetChange() {
@@ -311,7 +298,7 @@ async function startTraining() {
     const experiment = await experimentsStore.createExperiment({
       name: config.name,
       datasetId: config.datasetId!,
-      task: config.task === 'Auto-detect' ? 'classification' : config.task as any,
+      task: config.task === 'Auto-detect' ? 'auto' : config.task as any,
       targetColumn: config.targetColumn!,
       timestampColumn: config.timestampColumn || undefined,
       nTrials: config.nTrials,
@@ -320,14 +307,10 @@ async function startTraining() {
       frequency: config.frequency,
     })
 
-    trainingStore.addLog(`Experiment created: ${experiment.name}`)
+    trainingStore.addLog(`Experiment #${experiment.id} created: ${config.name}`)
 
-    // Use WebSocket for real-time updates if available, otherwise fall back to polling
-    if (useWebSocket.value && websocketService.connected.value) {
-      setupWebSocketListeners(experiment.id)
-    } else {
-      setupPolling(experiment.id)
-    }
+    // The API records per-trial progress; poll it (the WebSocket channel is optional)
+    setupPolling(experiment.id)
 
   } catch (error: any) {
     uiStore.addNotification({
@@ -340,73 +323,8 @@ async function startTraining() {
   }
 }
 
-function setupWebSocketListeners(experimentId: number) {
-  trainingStore.addLog('Connected via WebSocket for real-time updates')
-
-  // Subscribe to training progress events
-  const progressUnsub = websocketService.on('training_progress', (data) => {
-    if (data.experimentId === experimentId) {
-      trainingProgress.value = data.progress || 0
-      currentTrial.value = data.currentTrial || 0
-
-      if (data.log) {
-        trainingStore.addLog(data.log)
-      }
-
-      if (data.metrics) {
-        // Update current experiment metrics in real-time
-        if (experimentsStore.currentExperiment) {
-          experimentsStore.currentExperiment.metrics = data.metrics
-        }
-      }
-    }
-  })
-
-  // Subscribe to completion events
-  const completeUnsub = websocketService.on('training_complete', (data) => {
-    if (data.experimentId === experimentId) {
-      trainingProgress.value = 100
-      currentTrial.value = config.nTrials
-      trainingStore.addLog('Training completed successfully!')
-
-      // Fetch final experiment data
-      experimentsStore.fetchExperiment(experimentId)
-
-      cleanup()
-
-      uiStore.addNotification({
-        type: 'success',
-        title: 'Training complete',
-        message: `${config.name} finished training`,
-      })
-    }
-  })
-
-  // Subscribe to failure events
-  const failedUnsub = websocketService.on('training_failed', (data) => {
-    if (data.experimentId === experimentId) {
-      trainingStore.addLog(`Training failed: ${data.error || 'Unknown error'}`)
-
-      cleanup()
-
-      uiStore.addNotification({
-        type: 'error',
-        title: 'Training failed',
-        message: data.error || 'Check logs for details',
-      })
-    }
-  })
-
-  // Store unsubscribe functions
-  wsUnsubscribe.value = () => {
-    progressUnsub()
-    completeUnsub()
-    failedUnsub()
-  }
-}
-
 function setupPolling(experimentId: number) {
-  trainingStore.addLog('Using polling for status updates (WebSocket unavailable)')
+  let lastMessage = ''
 
   // Poll for status updates
   pollInterval.value = window.setInterval(async () => {
@@ -415,10 +333,16 @@ function setupPolling(experimentId: number) {
     if (experimentsStore.currentExperiment) {
       const status = experimentsStore.currentExperiment.status
 
+      const exp: any = experimentsStore.currentExperiment
+      if (exp.message && exp.message !== lastMessage) {
+        lastMessage = exp.message
+        statusMessage.value = exp.message
+        trainingStore.addLog(exp.message)
+        const m = /trial (\d+)\/(\d+)/i.exec(exp.message)
+        if (m) currentTrial.value = Number(m[1])
+      }
       if (status === 'running') {
-        // Simulate progress
-        trainingProgress.value = Math.min(trainingProgress.value + 2, 95)
-        currentTrial.value = Math.floor((trainingProgress.value / 100) * config.nTrials)
+        trainingProgress.value = exp.progress ?? trainingProgress.value
       } else if (status === 'completed') {
         trainingProgress.value = 100
         currentTrial.value = config.nTrials
@@ -431,7 +355,7 @@ function setupPolling(experimentId: number) {
           message: `${config.name} finished training`,
         })
       } else if (status === 'failed') {
-        trainingStore.addLog('Training failed')
+        trainingStore.addLog(`Training failed: ${exp.message || 'unknown error'}`)
         cleanup()
 
         uiStore.addNotification({
@@ -481,11 +405,6 @@ onMounted(async () => {
 
   if (config.datasetId) {
     await datasetsStore.fetchSuggestions(config.datasetId)
-  }
-
-  // Connect to WebSocket if not already connected
-  if (!websocketService.connected.value) {
-    websocketService.connect()
   }
 })
 

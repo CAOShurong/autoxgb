@@ -49,8 +49,19 @@ export const getExperiments = () =>
 export const getExperiment = (id: number) =>
   api.get<Experiment>(`/experiments/${id}`)
 
+// The API expects snake_case field names.
 export const createExperiment = (data: Partial<Experiment>) =>
-  api.post<Experiment>('/experiments', data)
+  api.post<Experiment>('/experiments', {
+    dataset_id: data.datasetId,
+    name: data.name,
+    target_column: data.targetColumn,
+    task: data.task,
+    timestamp_column: data.timestampColumn ?? null,
+    n_trials: data.nTrials,
+    test_size: data.testSize,
+    horizon: data.horizon,
+    frequency: data.frequency,
+  })
 
 export const deleteExperiment = (id: number) =>
   api.delete(`/experiments/${id}`)

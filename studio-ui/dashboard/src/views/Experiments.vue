@@ -112,10 +112,10 @@
               <td class="px-6 py-4 whitespace-nowrap text-sm">
                 <div v-if="exp.metrics && exp.status === 'completed'">
                   <template v-if="exp.task === 'classification'">
-                    Acc: {{ formatMetric(JSON.parse(exp.metrics as string).accuracy) }}
+                    Acc: {{ formatMetric(asObj(exp.metrics).accuracy) }}
                   </template>
                   <template v-else-if="exp.task === 'regression'">
-                    R²: {{ formatMetric(JSON.parse(exp.metrics as string).r2_score) }}
+                    R²: {{ formatMetric(asObj(exp.metrics).r2_score) }}
                   </template>
                   <template v-else>-</template>
                 </div>
@@ -188,10 +188,15 @@
 
           <!-- Metrics -->
           <div v-if="selectedExperiment.metrics" class="mb-6">
-            <h4 class="font-medium mb-3">Metrics</h4>
+            <h4 class="font-medium mb-3">
+              Metrics
+              <span class="text-gray-500 font-normal">
+                · {{ validationOf(selectedExperiment)?.holdout_label || 'holdout' }}
+              </span>
+            </h4>
             <div class="grid grid-cols-2 gap-3">
               <div
-                v-for="(value, key) in JSON.parse(selectedExperiment.metrics as string)"
+                v-for="(value, key) in flatMetrics(selectedExperiment)"
                 :key="key"
                 class="card p-3 bg-gray-50 dark:bg-gray-700"
               >
@@ -201,9 +206,52 @@
             </div>
           </div>
 
+          <!-- Validation scheme -->
+          <div v-if="validationOf(selectedExperiment)" class="mb-6">
+            <h4 class="font-medium mb-2">Validation</h4>
+            <p class="text-sm text-gray-600 dark:text-gray-400 mb-3">
+              {{ validationOf(selectedExperiment).description }}
+              <template v-if="validationOf(selectedExperiment).holdout_period">
+                · holdout {{ shortDate(validationOf(selectedExperiment).holdout_period[0]) }} →
+                {{ shortDate(validationOf(selectedExperiment).holdout_period[1]) }}
+              </template>
+            </p>
+            <table v-if="walkForwardOf(selectedExperiment)" class="w-full text-sm">
+              <thead>
+                <tr class="border-b border-gray-200 dark:border-gray-700 text-left text-gray-500">
+                  <th class="py-1 pr-4">Fold</th>
+                  <th class="py-1 pr-4">Test window</th>
+                  <th v-for="k in wfKeys(selectedExperiment)" :key="k" class="py-1 pr-4 text-right">
+                    {{ formatMetricName(k) }}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="fold in walkForwardOf(selectedExperiment).folds"
+                  :key="fold.fold"
+                  class="border-b border-gray-100 dark:border-gray-800"
+                >
+                  <td class="py-1 pr-4">{{ fold.fold }}</td>
+                  <td class="py-1 pr-4 text-gray-500">{{ foldWindow(selectedExperiment, fold.fold) }}</td>
+                  <td v-for="k in wfKeys(selectedExperiment)" :key="k" class="py-1 pr-4 text-right tabular-nums">
+                    {{ formatMetric(fold[k]) }}
+                  </td>
+                </tr>
+                <tr class="font-semibold">
+                  <td class="py-1 pr-4" colspan="2">Mean ± sd</td>
+                  <td v-for="k in wfKeys(selectedExperiment)" :key="k" class="py-1 pr-4 text-right tabular-nums">
+                    {{ formatMetric(walkForwardOf(selectedExperiment).mean[k]) }} ±
+                    {{ formatMetric(walkForwardOf(selectedExperiment).std[k]) }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
           <!-- Feature Importance -->
           <div v-if="selectedExperiment.featureImportance" class="mb-6">
-            <h4 class="font-medium mb-3">Feature Importance</h4>
+            <h4 class="font-medium mb-3">{{ importanceTitle(selectedExperiment) }}</h4>
             <div class="mb-4">
               <BarChart
                 :data="getFeatureImportanceChartData(selectedExperiment)"
@@ -215,6 +263,29 @@
                 }"
               />
             </div>
+          </div>
+
+          <!-- Model card -->
+          <div class="mb-6">
+            <div class="flex items-center justify-between mb-3">
+              <h4 class="font-medium">Model card</h4>
+              <button
+                v-if="!modelCard"
+                @click="loadModelCard(selectedExperiment)"
+                class="btn btn-secondary btn-sm"
+                data-testid="load-model-card"
+              >
+                Generate model card
+              </button>
+              <button v-else @click="downloadModelCard(selectedExperiment)" class="btn btn-secondary btn-sm">
+                Download .md
+              </button>
+            </div>
+            <div
+              v-if="modelCard"
+              class="model-card prose-sm max-w-none border border-gray-200 dark:border-gray-700 rounded-lg p-4 bg-gray-50 dark:bg-gray-800"
+              v-html="renderMarkdown(modelCard)"
+            ></div>
           </div>
 
           <!-- Details -->
@@ -229,7 +300,7 @@
             </div>
             <div>
               <span class="text-gray-500">Trials:</span>
-              <span class="ml-2 font-medium">{{ selectedExperiment.nTrials }}</span>
+              <span class="ml-2 font-medium">{{ asObj((selectedExperiment as any).config).n_trials }}</span>
             </div>
             <div v-if="selectedExperiment.duration">
               <span class="text-gray-500">Duration:</span>
@@ -290,7 +361,7 @@
                     class="py-2 px-4"
                   >
                     <span v-if="exp.metrics">
-                      {{ formatMetric(JSON.parse(exp.metrics as string)[metric]) }}
+                      {{ formatMetric(asObj(exp.metrics)[metric]) }}
                     </span>
                     <span v-else class="text-gray-400">-</span>
                   </td>
@@ -312,7 +383,7 @@ import { useUIStore } from '@/stores/ui'
 import type { Experiment } from '@/types'
 import StatusBadge from '@/components/StatusBadge.vue'
 import BarChart from '@/components/BarChart.vue'
-import { exportToJSON, exportToCSV, generateExperimentReport, downloadReport } from '@/utils/export'
+import { exportToJSON, generateExperimentReport, downloadReport } from '@/utils/export'
 import {
   BeakerIcon,
   PlusIcon,
@@ -340,7 +411,7 @@ const comparisonMetrics = computed(() => {
   const metrics = new Set<string>()
   experimentsStore.comparisonExperiments.forEach((exp) => {
     if (exp.metrics) {
-      Object.keys(JSON.parse(exp.metrics as string)).forEach((key) => metrics.add(key))
+      Object.keys(asObj(exp.metrics)).forEach((key) => metrics.add(key))
     }
   })
   return Array.from(metrics)
@@ -372,7 +443,109 @@ function toggleAll() {
 
 function viewDetails(exp: Experiment) {
   selectedExperiment.value = exp
+  modelCard.value = ''
   showDetailModal.value = true
+}
+
+const modelCard = ref('')
+
+// The API returns JSON columns already parsed; older exports may hold strings.
+function asObj(value: any): any {
+  if (value == null) return {}
+  return typeof value === 'string' ? JSON.parse(value) : value
+}
+
+function flatMetrics(exp: Experiment): Record<string, number> {
+  const m = asObj(exp.metrics)
+  return Object.fromEntries(
+    Object.entries(m).filter(([, v]) => typeof v === 'number')
+  ) as Record<string, number>
+}
+
+function validationOf(exp: Experiment): any {
+  return asObj((exp as any).config).validation || null
+}
+
+function walkForwardOf(exp: Experiment): any {
+  return asObj((exp as any).config).walk_forward || null
+}
+
+function wfKeys(exp: Experiment) {
+  const wf = walkForwardOf(exp)
+  return wf ? Object.keys(wf.mean).filter((k) => k !== 'log_loss') : []
+}
+
+function shortDate(v: any) {
+  return typeof v === 'string' ? v.slice(0, 10) : v
+}
+
+function foldWindow(exp: Experiment, fold: number) {
+  const f = (validationOf(exp)?.folds || []).find((x: any) => x.fold === fold)
+  return f ? `${shortDate(f.test_start)} → ${shortDate(f.test_end)}` : ''
+}
+
+function importanceTitle(exp: Experiment) {
+  const fi = asObj(exp.featureImportance)
+  return fi.length && fi[0].kind === 'mean_abs_shap'
+    ? 'SHAP feature importance (mean |SHAP| on held-out rows)'
+    : 'Feature importance'
+}
+
+async function loadModelCard(exp: Experiment) {
+  try {
+    const res = await fetch(`/api/experiments/${exp.id}/model-card`)
+    if (!res.ok) throw new Error(await res.text())
+    modelCard.value = (await res.json()).markdown
+  } catch (error) {
+    uiStore.addNotification({ type: 'error', title: 'Model card failed', message: String(error) })
+  }
+}
+
+function downloadModelCard(exp: Experiment) {
+  downloadReport(modelCard.value, `${exp.name.replace(/\s+/g, '-').toLowerCase()}-model-card.md`)
+}
+
+function escapeHtml(s: string) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+// Minimal Markdown renderer for the model cards we generate ourselves
+// (headings, bullet / numbered lists, bold, inline code). Input is escaped first.
+function renderMarkdown(md: string) {
+  const inline = (t: string) =>
+    escapeHtml(t)
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/`(.+?)`/g, '<code>$1</code>')
+  const out: string[] = []
+  let list: 'ul' | 'ol' | null = null
+  const close = () => {
+    if (list) out.push(`</${list}>`)
+    list = null
+  }
+  for (const line of md.split('\n')) {
+    const h = line.match(/^(#{1,4})\s+(.*)$/)
+    const ul = line.match(/^\s*-\s+(.*)$/)
+    const ol = line.match(/^\s*\d+\.\s+(.*)$/)
+    if (h) {
+      close()
+      out.push(`<h${h[1].length + 1}>${inline(h[2])}</h${h[1].length + 1}>`)
+    } else if (ul || ol) {
+      const kind = ul ? 'ul' : 'ol'
+      if (list !== kind) {
+        close()
+        out.push(`<${kind}>`)
+        list = kind
+      }
+      out.push(`<li>${inline((ul || ol)![1])}</li>`)
+    } else if (line.trim()) {
+      close()
+      out.push(`<p>${inline(line)}</p>`)
+    } else {
+      close()
+    }
+  }
+  close()
+  return out.join('\n')
 }
 
 async function deleteExperiment(exp: Experiment) {
@@ -399,7 +572,8 @@ function formatDate(date: string) {
 }
 
 function formatMetric(value: number) {
-  return value?.toFixed(4) || '-'
+  if (typeof value !== 'number') return '-'
+  return Number.isInteger(value) && Math.abs(value) >= 1 ? value.toLocaleString() : value.toFixed(4)
 }
 
 function formatMetricName(key: string) {
@@ -411,18 +585,11 @@ function formatDuration(seconds: number) {
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`
 }
 
-function normalizeImportance(value: number) {
-  if (!selectedExperiment.value?.featureImportance) return 0
-  const features = JSON.parse(selectedExperiment.value.featureImportance as string)
-  const max = Math.max(...features.map((f: any) => f.importance))
-  return (value / max) * 100
-}
-
 function getFeatureImportanceChartData(experiment: Experiment) {
   if (!experiment.featureImportance) return { labels: [], datasets: [] }
 
-  const features = JSON.parse(experiment.featureImportance as string)
-  const top10 = features.slice(0, 10).reverse() // Reverse for horizontal bar chart
+  const features = asObj(experiment.featureImportance)
+  const top10 = features.slice(0, 10) // largest first (top of the horizontal chart)
 
   return {
     labels: top10.map((f: any) => f.feature),
@@ -430,8 +597,8 @@ function getFeatureImportanceChartData(experiment: Experiment) {
       {
         label: 'Importance',
         data: top10.map((f: any) => f.importance),
-        backgroundColor: 'rgba(59, 130, 246, 0.5)',
-        borderColor: 'rgb(59, 130, 246)',
+        backgroundColor: 'rgba(20, 50, 79, 0.85)', // Esploro ink
+        borderColor: 'rgb(20, 50, 79)',
         borderWidth: 1,
       },
     ],
@@ -461,7 +628,7 @@ function getComparisonChartData() {
       label: exp.name,
       data: comparisonMetrics.value.map((metric) => {
         if (!exp.metrics) return 0
-        const metrics = JSON.parse(exp.metrics as string)
+        const metrics = asObj(exp.metrics)
         return metrics[metric] || 0
       }),
       backgroundColor: colors[idx % colors.length],
@@ -503,3 +670,14 @@ onMounted(() => {
   experimentsStore.fetchExperiments()
 })
 </script>
+
+<style scoped>
+.model-card :deep(h2) { font-size: 1.15rem; font-weight: 700; margin: 0.25rem 0 0.5rem; }
+.model-card :deep(h3) { font-size: 1rem; font-weight: 600; margin: 1rem 0 0.4rem; }
+.model-card :deep(h4) { font-size: 0.9rem; font-weight: 600; margin: 0.75rem 0 0.3rem; }
+.model-card :deep(p) { font-size: 0.85rem; margin: 0.2rem 0; }
+.model-card :deep(ul), .model-card :deep(ol) { font-size: 0.85rem; padding-left: 1.25rem; margin: 0.25rem 0; }
+.model-card :deep(ul) { list-style: disc; }
+.model-card :deep(ol) { list-style: decimal; }
+.model-card :deep(code) { font-size: 0.8rem; background: rgba(0,0,0,0.05); padding: 0 0.25rem; border-radius: 3px; }
+</style>

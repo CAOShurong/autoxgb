@@ -54,7 +54,16 @@ def train(
     test_size: float = typer.Option(0.2, help="Test set size (0.0-1.0)"),
     n_trials: int = typer.Option(100, help="Number of Optuna optimization trials"),
     time_column: Optional[str] = typer.Option(
-        None, help="Time column for time-series validation"
+        None,
+        help="Column that orders rows in time. Enables walk-forward tuning and an "
+        "out-of-time holdout (the most recent --test-size rows)",
+    ),
+    n_splits: int = typer.Option(5, help="Walk-forward folds (with --time-column)"),
+    gap: int = typer.Option(0, help="Rows embargoed between train and test windows"),
+    metric: Optional[str] = typer.Option(
+        None,
+        help="Metric to optimise: f1_score|roc_auc|accuracy|log_loss (classification), "
+        "rmse|mae|r2_score (regression)",
     ),
     random_seed: int = typer.Option(42, help="Random seed for reproducibility"),
 ) -> None:
@@ -71,7 +80,7 @@ def train(
     console.print(
         Panel.fit(
             "[bold cyan]AutoXGBoost Training Pipeline[/bold cyan]",
-            subtitle="Stage 1: Core Engine",
+            subtitle="Optuna · walk-forward",
         )
     )
 
@@ -120,6 +129,9 @@ def train(
         n_trials=n_trials,
         time_column=time_column,
         random_seed=random_seed,
+        n_splits=n_splits,
+        gap=gap,
+        metric=metric,
     )
 
     # Train model
@@ -134,15 +146,50 @@ def train(
 
     console.print("\n[green]✓[/green] Training complete!")
     console.print(f"[dim]Detected task: {trainer.task}[/dim]")
+    info = trainer.validation_summary()
+    if info.get("description"):
+        console.print(f"[dim]Validation: {info['description']}[/dim]")
+
+    wf = trainer.walk_forward_results
+    if wf:
+        from rich.table import Table
+
+        preferred = [trainer.optimisation_metric, "accuracy", "roc_auc", "log_loss", "rmse", "mae"]
+        keys = [k for k in dict.fromkeys(preferred) if k in wf["mean"]][:4]
+        table = Table(title=f"Walk-forward folds (tuning metric: {trainer.optimisation_metric})")
+        table.add_column("fold", justify="right")
+        table.add_column("train rows", justify="right")
+        table.add_column("test window")
+        for k in keys:
+            table.add_column(k, justify="right")
+        bounds = {f["fold"]: f for f in info.get("folds", [])}
+        for f in wf["folds"]:
+            b = bounds.get(f["fold"], {})
+            window = f"{str(b.get('test_start', ''))[:10]} → {str(b.get('test_end', ''))[:10]}"
+            table.add_row(
+                str(f["fold"]), str(b.get("train_rows", "")), window,
+                *[f"{f.get(k, float('nan')):.4f}" for k in keys],
+            )
+        table.add_section()
+        table.add_row("mean", "", "", *[f"{wf['mean'][k]:.4f}" for k in keys], style="bold")
+        table.add_row("sd", "", "", *[f"{wf['std'][k]:.4f}" for k in keys])
+        console.print()
+        console.print(table)
 
     # Print metrics
     if trainer.training_metrics:
-        console.print("\n[bold]📊 Training Metrics:[/bold]")
+        label = info.get("holdout_label", "holdout")
+        console.print(f"\n[bold]📊 Metrics on {label}:[/bold]")
         for metric_name, value in trainer.training_metrics.items():
-            if isinstance(value, float):
+            if isinstance(value, float) and value.is_integer() and abs(value) >= 1:
+                console.print(f"  {metric_name}: {int(value)}")
+            elif isinstance(value, float):
                 console.print(f"  {metric_name}: {value:.4f}")
             else:
                 console.print(f"  {metric_name}: {value}")
+        if info.get("holdout_period"):
+            start, end = (str(x)[:10] for x in info["holdout_period"])
+            console.print(f"[dim]  holdout period: {start} → {end}[/dim]")
 
     # Create output directory
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -251,10 +298,10 @@ def validate(
     # Print metrics
     console.print("\n[bold]📊 Validation Metrics:[/bold]")
     for metric_name, value in metrics.items():
-        if isinstance(value, float):
+        if isinstance(value, float) and not value.is_integer():
             console.print(f"  {metric_name}: {value:.4f}")
         else:
-            console.print(f"  {metric_name}: {value}")
+            console.print(f"  {metric_name}: {int(value) if isinstance(value, float) else value}")
 
     # Save results
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -322,7 +369,7 @@ def explain(
         elif data_path.suffix in [".parquet", ".pq"]:
             df = pd.read_parquet(data_path)
         else:
-            console.print(f"[red]✗[/red] Unsupported file format")
+            console.print("[red]✗[/red] Unsupported file format")
             raise typer.Exit(code=1)
     except Exception as e:
         console.print(f"[red]✗[/red] Error loading data: {e}")
@@ -338,7 +385,7 @@ def explain(
         console.print(f"[red]✗[/red] Error loading model: {e}")
         raise typer.Exit(code=1)
 
-    console.print(f"[green]✓[/green] Model loaded")
+    console.print("[green]✓[/green] Model loaded")
 
     # Preprocess data
     console.print("\n[yellow]⚙[/yellow]  Preprocessing data...")
@@ -398,7 +445,7 @@ def explain(
 @app.command()
 def serve(
     port: int = typer.Option(8000, "--port", "-p", help="Port to run the server on"),
-    host: str = typer.Option("0.0.0.0", "--host", "-h", help="Host to bind the server to"),
+    host: str = typer.Option("127.0.0.1", "--host", help="Host to bind the server to (use 0.0.0.0 to expose)"),
     reload: bool = typer.Option(False, "--reload", help="Enable auto-reload for development"),
     data_dir: Path = typer.Option(Path("./data"), "--data-dir", "-d", help="Directory for data storage"),
 ) -> None:
@@ -434,7 +481,7 @@ def serve(
 
     try:
         from autoxgb.api.server import run_server
-        run_server(host=host, port=port, reload=reload)
+        run_server(host=host, port=port, reload=reload, data_dir=str(data_dir))
     except ImportError as e:
         console.print(f"\n[red]✗[/red] Missing dependencies: {e}")
         console.print("[dim]Install with: pip install fastapi uvicorn[standard][/dim]")
@@ -454,16 +501,18 @@ def forecast(
     steps: int = typer.Option(None, help="Number of steps to forecast (default: same as horizon)"),
     output_dir: Path = typer.Option(Path("./forecasts"), help="Output directory for forecasts"),
 ) -> None:
-    """Generate time-series forecasts using Stage 5 temporal features.
+    """Generate time-series forecasts with automatic lag/seasonal features.
 
     Example:
         autoxgb forecast sales.csv date sales --horizon 30 --frequency D
     """
     console.print(Panel.fit(
         "[bold]AutoXGBoost Temporal Forecasting[/bold]\n"
-        "[dim]Stage 5: Advanced Temporal Features[/dim]",
+        "[dim]Lag, seasonal and calendar features[/dim]",
         border_style="blue"
     ))
+
+    import pandas as pd
 
     # Load data
     console.print(f"\n[yellow]📂[/yellow]  Loading data from {data_path}...")
@@ -494,7 +543,7 @@ def forecast(
     console.print(f"[green]✓[/green] Loaded {len(df)} rows")
 
     # Initialize forecaster
-    console.print(f"\n[yellow]⚙[/yellow]  Initializing temporal forecaster...")
+    console.print("\n[yellow]⚙[/yellow]  Initializing temporal forecaster...")
     console.print(f"[dim]  Horizon: {horizon}, Frequency: {frequency}[/dim]")
 
     from autoxgb import AutoXGBTrainer
@@ -552,62 +601,26 @@ def forecast(
 
 
 @app.command()
-def worker(
-    workers: int = typer.Option(4, "--workers", "-w", help="Number of worker processes"),
-    socket_url: str = typer.Option(
-        "ipc:///tmp/autoxgb-worker.sock",
-        "--socket",
-        "-s",
-        help="IPC socket URL for communication",
+def mcp(
+    transport: str = typer.Option(
+        "stdio", "--transport", "-t", help="stdio | streamable-http | sse"
     ),
-    websocket_port: int = typer.Option(
-        8001, "--ws-port", help="WebSocket port for progress notifications"
+    host: str = typer.Option("127.0.0.1", "--host", help="Bind host for HTTP transports"),
+    port: int = typer.Option(8765, "--port", "-p", help="Port for HTTP transports"),
+    home: Optional[Path] = typer.Option(
+        None, "--home", help="Workspace directory (default: $AUTOXGB_HOME or ~/.autoxgb)"
     ),
 ) -> None:
     """
-    Start the AutoXGBoost worker for background task processing.
-
-    The worker handles long-running ML tasks like training, hyperparameter tuning,
-    and batch predictions. It communicates with the API server via IPC sockets
-    and sends progress updates via WebSocket.
+    Run the AutoXGBoost MCP server (for Claude, Cursor, VS Code, agent SDKs).
 
     Example:
-        autoxgb worker --workers 4 --ws-port 8001
+        autoxgb mcp
+        autoxgb mcp --transport streamable-http --port 8765
     """
-    console.print(
-        Panel.fit(
-            "[bold cyan]AutoXGBoost Worker[/bold cyan]",
-            subtitle="FastWorker Task Queue",
-        )
-    )
+    from autoxgb.mcp_server import main as mcp_main
 
-    console.print(f"\n[green]✓[/green] Workers: {workers}")
-    console.print(f"[green]✓[/green] Socket: {socket_url}")
-    console.print(f"[green]✓[/green] WebSocket port: {websocket_port}")
-
-    console.print("\n[yellow]⚙[/yellow]  Starting worker...")
-
-    try:
-        from autoxgb.workers import worker_app
-
-        # Update configuration
-        worker_app.config.workers = workers
-        worker_app.config.socket_url = socket_url
-        worker_app.config.websocket_port = websocket_port
-
-        console.print("[green]✓[/green] Worker configured")
-        console.print("\n[bold]🚀 Worker is running![/bold]")
-        console.print("[dim]Press Ctrl+C to stop[/dim]\n")
-
-        # Start worker (blocking)
-        worker_app.run()
-
-    except KeyboardInterrupt:
-        console.print("\n\n[yellow]⚠[/yellow]  Shutting down worker...")
-        console.print("[green]✓[/green] Worker stopped")
-    except Exception as e:
-        console.print(f"\n[red]✗[/red] Worker error: {e}")
-        raise typer.Exit(code=1)
+    mcp_main(transport=transport, host=host, port=port, home=str(home) if home else None)
 
 
 if __name__ == "__main__":

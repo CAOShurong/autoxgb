@@ -14,7 +14,7 @@ export interface Dataset {
   description?: string
 }
 
-export type TaskType = 'classification' | 'regression' | 'forecasting'
+export type TaskType = 'auto' | 'classification' | 'regression' | 'forecasting'
 export type ExperimentStatus = 'pending' | 'running' | 'completed' | 'failed'
 
 export interface Experiment {
