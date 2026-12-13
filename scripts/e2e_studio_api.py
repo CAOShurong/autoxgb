@@ -14,7 +14,7 @@ Usage:
     uv run python -m autoxgb.api.server
 
     # Then run this test:
-    uv run python test_e2e.py
+    uv run python scripts/e2e_studio_api.py
 """
 
 import requests

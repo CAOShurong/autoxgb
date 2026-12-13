@@ -150,3 +150,19 @@ mlruns/
 # *.parquet
 # *.json
 # data/
+
+# Node / Studio UI
+node_modules/
+studio-ui/dashboard/dist/
+studio-ui/dashboard/.vite/
+
+# Runtime state written by `autoxgb serve`, the MCP server and examples
+data/
+.autoxgb/
+*.db
+*.onnx
+mlflow.db
+mlartifacts/
+*_model/
+model_card.md
+examples/notebooks/artifacts/
