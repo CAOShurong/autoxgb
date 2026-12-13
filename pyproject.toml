@@ -1,16 +1,19 @@
 [project]
 name = "autoxgb"
 version = "0.5.0"
-description = "Automated XGBoost training with governance, explainability, MLOps, domain templates, and advanced temporal forecasting"
-authors = [{name = "Dipankar", email = "dipankar@example.com"}]
+description = "AutoML for financial tabular data, built around XGBoost: walk-forward validation, SHAP, model cards, MCP server"
+authors = [{name = "Esploro", email = "hello@esploro.group"}]
+maintainers = [{name = "Dipankar Sarkar", email = "me@dipankar.name"}]
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.12"
-keywords = ["xgboost", "automl", "machine-learning", "explainability", "governance"]
+keywords = ["xgboost", "automl", "finance", "credit-scoring", "fraud-detection", "walk-forward", "time-series", "shap", "model-card", "mcp"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
+    "Intended Audience :: Financial and Insurance Industry",
+    "Topic :: Office/Business :: Financial",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3.12",
@@ -21,7 +24,7 @@ dependencies = [
     # Core ML libraries
     "xgboost>=2.0.0",
     "scikit-learn>=1.3.0",
-    "pandas>=2.0.0",
+    "pandas>=2.0.0,<3",
     "numpy>=1.24.0",
     # Hyperparameter optimization
     "optuna>=3.5.0",
@@ -29,7 +32,7 @@ dependencies = [
     "shap>=0.44.0",
     "matplotlib>=3.8.0",
     # CLI
-    "typer[all]>=0.9.0",
+    "typer>=0.9.0",
     "rich>=13.7.0",
     # Configuration and validation
     "pydantic>=2.5.0",
@@ -46,6 +49,10 @@ dependencies = [
     "fastapi>=0.121.3",
     "uvicorn>=0.38.0",
     "python-multipart>=0.0.20",
+    # Reading the UCI .xls in autoxgb.datasets
+    "xlrd>=2.0",
+    # MCP server (autoxgb mcp); supports SDK 1.x (FastMCP) and 2.x (MCPServer)
+    "mcp>=1.12",
 ]
 
 [project.optional-dependencies]
@@ -56,6 +63,10 @@ connectors = [
 all = [
     "pyarrow>=14.0.0",
     "sqlalchemy>=2.0.0",
+    "mlflow-skinny>=2.12",
+    "onnx>=1.15",
+    "onnxmltools>=1.12",
+    "onnxruntime>=1.17",
 ]
 dev = [
     # Testing
@@ -71,13 +82,33 @@ dev = [
     "pandas-stubs>=2.1.0",
     "types-pyyaml>=6.0.0",
 ]
+mlflow = [
+    "mlflow-skinny>=2.12",
+]
+onnx = [
+    "onnx>=1.15",
+    "onnxmltools>=1.12",
+    "onnxruntime>=1.17",
+]
+langchain = [
+    "langchain-mcp-adapters>=0.1",
+]
+notebook = [
+    "ipykernel>=6.29",
+    "nbclient>=0.10",
+    "nbformat>=5.10",
+    "xlrd>=2.0",
+]
 
 [project.scripts]
 autoxgb = "autoxgb.cli.main:app"
+autoxgb-mcp = "autoxgb.mcp_server:cli"
 
 [project.urls]
 Homepage = "https://github.com/esploro-group/autoxgb"
 Repository = "https://github.com/esploro-group/autoxgb"
+Issues = "https://github.com/esploro-group/autoxgb/issues"
+Changelog = "https://github.com/esploro-group/autoxgb/blob/main/CHANGELOG.md"
 
 [build-system]
 requires = ["hatchling"]
@@ -86,8 +117,8 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/autoxgb"]
 
-[tool.uv]
-dev-dependencies = [
+[dependency-groups]
+dev = [
     "pytest>=7.4.0",
     "pytest-cov>=4.1.0",
     "pytest-asyncio>=0.21.0",
@@ -101,17 +132,26 @@ dev-dependencies = [
 
 [tool.black]
 line-length = 100
-target-version = ["py39", "py310", "py311", "py312"]
+target-version = ["py312"]
 include = '\.pyi?$'
 
 [tool.ruff]
 line-length = 100
-target-version = "py39"
-select = ["E", "F", "I", "N", "W", "B", "C4", "UP"]
-ignore = ["E501"]
+target-version = "py312"
+
+[tool.ruff.lint]
+# Correctness-focused rule set enforced in CI across src/ and tests/.
+select = ["E", "F", "W", "B"]
+ignore = [
+    "E501",  # line length is handled by the formatter
+    "E402",  # optional-dependency imports inside functions/modules
+    "B008",  # typer.Option(...) defaults are idiomatic
+    "B904",  # raise ... from err inside CLI handlers
+    "B905",  # zip(strict=) not required
+]
 
 [tool.mypy]
-python_version = "3.9"
+python_version = "3.12"
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
@@ -122,7 +162,13 @@ testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
-addopts = "-v --cov=src/autoxgb --cov-report=term-missing --cov-report=html"
+addopts = "-ra"
+markers = [
+    "slow: long-running training tests (deselect with -m 'not slow')",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
 
 [tool.coverage.run]
 source = ["src"]

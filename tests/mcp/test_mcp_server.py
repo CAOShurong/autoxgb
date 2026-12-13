@@ -1,0 +1,212 @@
+"""End-to-end tests for the AutoXGBoost MCP server (in-memory and real stdio)."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import anyio
+import numpy as np
+import pandas as pd
+import pytest
+
+pytest.importorskip("mcp")
+
+from autoxgb.mcp_server import MCP_V2, create_server  # noqa: E402
+from autoxgb.workspace import Workspace  # noqa: E402
+
+EXPECTED_TOOLS = {
+    "profile_dataset",
+    "list_domain_templates",
+    "train_model",
+    "get_job",
+    "list_jobs",
+    "list_models",
+    "get_model",
+    "predict",
+    "explain_model",
+    "generate_model_card",
+}
+
+
+@pytest.fixture
+def credit_csv(tmp_path: Path) -> Path:
+    rng = np.random.default_rng(7)
+    n = 360
+    dates = pd.date_range("2019-01-01", periods=n, freq="D")
+    util = rng.uniform(0, 1, n)
+    income = rng.lognormal(10.5, 0.4, n)
+    late = rng.poisson(0.6, n)
+    logit = -2 + 3 * util + 0.8 * late - 0.00002 * income
+    default = (rng.uniform(size=n) < 1 / (1 + np.exp(-logit))).astype(int)
+    df = pd.DataFrame(
+        {
+            "application_date": dates.strftime("%Y-%m-%d"),
+            "utilization_rate": util.round(3),
+            "income": income.round(0),
+            "late_payments": late,
+            "region": rng.choice(["north", "south", "west"], n),
+            "default": default,
+        }
+    )
+    p = tmp_path / "credit.csv"
+    df.to_csv(p, index=False)
+    return p
+
+
+@asynccontextmanager
+async def in_memory_client(server):
+    if MCP_V2:
+        from mcp.client.client import Client
+
+        async with Client(server) as client:
+            yield client
+    else:
+        from mcp.shared.memory import create_connected_server_and_client_session
+
+        async with create_connected_server_and_client_session(server._mcp_server) as session:
+            yield session
+
+
+def _err(result) -> bool:
+    # mcp 2.x uses snake_case attributes, 1.x camelCase
+    return bool(getattr(result, "is_error", None) or getattr(result, "isError", None))
+
+
+def _payload(result):
+    assert not _err(result), result.content
+    sc = getattr(result, "structured_content", None) or getattr(result, "structuredContent", None)
+    if sc:
+        return sc.get("result", sc) if isinstance(sc, dict) and set(sc) == {"result"} else sc
+    return json.loads(result.content[0].text)
+
+
+def test_full_tool_flow(tmp_path, credit_csv):
+    server = create_server(Workspace(tmp_path / "ws"))
+
+    async def run():
+        async with in_memory_client(server) as c:
+            tools = {t.name for t in (await c.list_tools()).tools}
+            assert EXPECTED_TOOLS <= tools
+
+            prof = _payload(await c.call_tool("profile_dataset", {"path": str(credit_csv), "target": "default"}))
+            assert prof["n_rows"] == 360
+            assert prof["target"]["suggested_task"] == "classification"
+            assert "application_date" in prof["likely_time_columns"]
+
+            started = _payload(
+                await c.call_tool(
+                    "train_model",
+                    {
+                        "path": str(credit_csv),
+                        "target": "default",
+                        "time_column": "application_date",
+                        "n_trials": 2,
+                        "n_splits": 3,
+                        "metric": "roc_auc",
+                        "wait_seconds": 120,
+                    },
+                )
+            )
+            job = started
+            for _ in range(600):
+                if job["status"] in ("completed", "failed"):
+                    break
+                await anyio.sleep(0.2)
+                job = _payload(await c.call_tool("get_job", {"job_id": started["job_id"]}))
+            assert job["status"] == "completed", job.get("error")
+            model_id = job["result"]["model_id"]
+            assert job["result"]["validation"]["strategy"] == "walk_forward"
+            assert job["result"]["walk_forward"]["n_splits"] == 3
+            assert job["progress"]["trial"] == 2
+
+            models = _payload(await c.call_tool("list_models", {}))
+            models = models if isinstance(models, list) else models["result"]
+            assert models[0]["model_id"] == model_id
+
+            pred = _payload(
+                await c.call_tool(
+                    "predict",
+                    {
+                        "model_id": model_id,
+                        "records": [
+                            {"application_date": "2020-01-01", "utilization_rate": 0.9,
+                             "income": 30000, "late_payments": 3, "region": "north"}
+                        ],
+                    },
+                )
+            )
+            assert pred["n_rows"] == 1 and len(pred["probabilities"][0]) == 2
+
+            exp = _payload(await c.call_tool("explain_model", {"model_id": model_id, "top_k": 3}))
+            assert len(exp["top_features"]) == 3
+
+            exp_row = _payload(
+                await c.call_tool(
+                    "explain_model",
+                    {"model_id": model_id, "path": str(credit_csv), "row_index": 5, "top_k": 3},
+                )
+            )
+            assert len(exp_row["row"]["contributions"]) == 3
+
+            card = _payload(await c.call_tool("generate_model_card", {"model_id": model_id}))
+            assert "walk-forward" in card["markdown"].lower()
+            assert Path(card["path"]).exists()
+
+            bad = await c.call_tool("get_model", {"model_id": "../etc"})
+            assert _err(bad)
+
+    anyio.run(run)
+
+
+def test_bad_path_is_tool_error(tmp_path):
+    server = create_server(Workspace(tmp_path / "ws"))
+
+    async def run():
+        async with in_memory_client(server) as c:
+            res = await c.call_tool("profile_dataset", {"path": str(tmp_path / "nope.csv")})
+            assert _err(res)
+
+    anyio.run(run)
+
+
+def test_allowed_dirs(tmp_path, credit_csv):
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    ws = Workspace(tmp_path / "ws", allowed_dirs=[other])
+    with pytest.raises(ValueError, match="outside AUTOXGB_ALLOWED_DIRS"):
+        ws.resolve_data_path(credit_csv)
+
+
+def test_stdio_transport(tmp_path, credit_csv):
+    """Spawn `autoxgb mcp` as a real subprocess and talk JSON-RPC over stdio."""
+    from mcp import StdioServerParameters
+
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "autoxgb.mcp_server", "--home", str(tmp_path / "ws")],
+        env={**os.environ, "PYTHONUNBUFFERED": "1"},
+    )
+
+    async def run():
+        if MCP_V2:
+            from mcp.client.client import Client
+
+            async with Client(params) as c:
+                tools = {t.name for t in (await c.list_tools()).tools}
+                prof = _payload(await c.call_tool("profile_dataset", {"path": str(credit_csv)}))
+        else:
+            from mcp import ClientSession
+            from mcp.client.stdio import stdio_client
+
+            async with stdio_client(params) as (r, w), ClientSession(r, w) as c:
+                await c.initialize()
+                tools = {t.name for t in (await c.list_tools()).tools}
+                prof = _payload(await c.call_tool("profile_dataset", {"path": str(credit_csv)}))
+        assert EXPECTED_TOOLS <= tools
+        assert prof["n_columns"] == 6
+
+    anyio.run(run)

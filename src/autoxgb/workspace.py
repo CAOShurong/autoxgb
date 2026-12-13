@@ -1,0 +1,517 @@
+"""A file-backed workspace of trained models.
+
+The workspace is the shared engine behind the MCP server (and usable on its
+own). It owns a directory -- ``$AUTOXGB_HOME`` or ``~/.autoxgb`` by default --
+with one sub-directory per trained model::
+
+    <root>/models/<model_id>/model.pkl      # pickled AutoXGBTrainer
+    <root>/models/<model_id>/meta.json      # metrics, walk-forward folds, SHAP
+    <root>/models/<model_id>/model_card.md  # written by ``model_card()``
+
+Models are only ever loaded from inside the workspace (by id), never from an
+arbitrary path, because loading a pickle executes code.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import time
+import uuid
+from collections.abc import Callable
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from autoxgb import __version__
+from autoxgb.training.trainer import AutoXGBTrainer
+
+SUPPORTED_SUFFIXES = {".csv", ".parquet", ".pq"}
+
+
+class WorkspaceError(ValueError):
+    """Raised for user-facing errors (bad path, unknown model, bad column)."""
+
+
+def _jsonable(value: Any) -> Any:
+    """Convert numpy / pandas scalars and NaN into plain JSON values."""
+    if isinstance(value, dict):
+        return {str(k): _jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(v) for v in value]
+    if isinstance(value, (np.integer,)):
+        return int(value)
+    if isinstance(value, (np.floating, float)):
+        f = float(value)
+        return None if math.isnan(f) or math.isinf(f) else f
+    if isinstance(value, (np.bool_,)):
+        return bool(value)
+    if isinstance(value, (pd.Timestamp, datetime)):
+        return value.isoformat()
+    if isinstance(value, np.ndarray):
+        return [_jsonable(v) for v in value.tolist()]
+    return value
+
+
+class Workspace:
+    """Train, store, explain and document models in a directory."""
+
+    def __init__(
+        self,
+        root: str | Path | None = None,
+        allowed_dirs: list[str | Path] | None = None,
+    ) -> None:
+        root = root or os.environ.get("AUTOXGB_HOME") or Path.home() / ".autoxgb"
+        self.root = Path(root).expanduser().resolve()
+        self.models_dir = self.root / "models"
+        self.models_dir.mkdir(parents=True, exist_ok=True)
+
+        if allowed_dirs is None:
+            env = os.environ.get("AUTOXGB_ALLOWED_DIRS", "")
+            allowed_dirs = [p for p in env.split(os.pathsep) if p.strip()]
+        self.allowed_dirs = [Path(p).expanduser().resolve() for p in allowed_dirs]
+
+    # ------------------------------------------------------------------ data
+
+    def resolve_data_path(self, path: str | Path) -> Path:
+        """Resolve a dataset path and enforce the optional directory allowlist."""
+        p = Path(path).expanduser().resolve()
+        if self.allowed_dirs and not any(p.is_relative_to(d) for d in self.allowed_dirs):
+            raise WorkspaceError(
+                f"{p} is outside AUTOXGB_ALLOWED_DIRS ({', '.join(map(str, self.allowed_dirs))})"
+            )
+        if not p.exists():
+            raise WorkspaceError(f"Data file not found: {p}")
+        if p.suffix.lower() not in SUPPORTED_SUFFIXES:
+            raise WorkspaceError(f"Unsupported file type {p.suffix!r}; use .csv or .parquet")
+        return p
+
+    def load_data(self, path: str | Path) -> pd.DataFrame:
+        p = self.resolve_data_path(path)
+        if p.suffix.lower() == ".csv":
+            return pd.read_csv(p)
+        return pd.read_parquet(p)
+
+    def profile_dataset(self, path: str | Path, target: str | None = None) -> dict[str, Any]:
+        """Summarise a dataset: shape, types, missingness, target balance, quality score."""
+        from autoxgb.reporting.dataset_diagnostics import DatasetDiagnostics
+
+        df = self.load_data(path)
+        if target is not None and target not in df.columns:
+            raise WorkspaceError(f"Target column {target!r} not found; columns: {list(df.columns)}")
+        diag = DatasetDiagnostics(df, target_column=target).analyze()
+
+        columns = []
+        for col in df.columns:
+            s = df[col]
+            columns.append(
+                {
+                    "name": col,
+                    "dtype": str(s.dtype),
+                    "missing_pct": round(float(s.isna().mean() * 100), 2),
+                    "n_unique": int(s.nunique()),
+                }
+            )
+
+        out: dict[str, Any] = {
+            "path": str(self.resolve_data_path(path)),
+            "n_rows": int(len(df)),
+            "n_columns": int(df.shape[1]),
+            "duplicate_rows": int(diag["basic_info"]["duplicates"]),
+            "columns": columns,
+            "quality_score": diag["data_quality_score"],
+            "high_correlations": diag["correlations"].get("high_correlations", [])[:10]
+            if isinstance(diag.get("correlations"), dict)
+            else [],
+            "likely_time_columns": [
+                c for c in df.columns if c != target and _looks_like_time(df[c], c)
+            ],
+        }
+        if target is not None:
+            y = df[target]
+            if y.nunique() <= 20:
+                counts = y.value_counts(normalize=True).sort_index()
+                out["target"] = {
+                    "name": target,
+                    "suggested_task": "classification",
+                    "class_balance": {str(k): round(float(v), 4) for k, v in counts.items()},
+                }
+            else:
+                out["target"] = {
+                    "name": target,
+                    "suggested_task": "regression",
+                    "mean": float(y.mean()),
+                    "std": float(y.std()),
+                }
+        return _jsonable(out)
+
+    # ----------------------------------------------------------------- train
+
+    def train(
+        self,
+        data_path: str | Path,
+        target: str,
+        task: str = "auto",
+        time_column: str | None = None,
+        n_trials: int = 20,
+        n_splits: int = 5,
+        gap: int = 0,
+        test_size: float = 0.2,
+        metric: str | None = None,
+        template: str | None = None,
+        name: str | None = None,
+        random_seed: int = 42,
+        progress_callback: Callable[[dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
+        """Train a model and register it in the workspace. Returns the model record."""
+        df = self.load_data(data_path)
+        if target not in df.columns:
+            raise WorkspaceError(f"Target column {target!r} not found; columns: {list(df.columns)}")
+        if time_column is not None and time_column not in df.columns:
+            raise WorkspaceError(f"Time column {time_column!r} not found")
+        df = df.dropna(subset=[target])
+
+        X = df.drop(columns=[target])
+        y = df[target]
+
+        template_report = None
+        if template:
+            tpl = _get_template(template)
+            template_report = tpl.validate_data(X)
+            X = tpl.engineer_features(X)
+
+        started = time.time()
+        trainer = AutoXGBTrainer(
+            task=task,
+            n_trials=n_trials,
+            time_column=time_column,
+            random_seed=random_seed,
+            n_splits=n_splits,
+            gap=gap,
+            metric=metric,
+        )
+        trainer.fit(X, y, test_size=test_size, progress_callback=progress_callback)
+        duration = time.time() - started
+
+        model_id = f"{datetime.now(timezone.utc):%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
+        model_dir = self.models_dir / model_id
+        model_dir.mkdir(parents=True)
+        trainer.save(model_dir / "model.pkl")
+
+        shap_top = self._shap_importance(trainer, X, top_k=20)
+
+        meta = {
+            "model_id": model_id,
+            "name": name or f"{Path(data_path).stem}-{target}",
+            "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "autoxgb_version": __version__,
+            "data_path": str(self.resolve_data_path(data_path)),
+            "target": target,
+            "task": trainer.task,
+            "template": template,
+            "template_validation": template_report,
+            "time_column": time_column,
+            "n_rows": int(len(df)),
+            "n_features": len(trainer.feature_names or []),
+            "input_columns": [c for c in df.columns if c != target],
+            "classes": [_jsonable(c) for c in trainer.classes_] if trainer.classes_ is not None else None,
+            "n_trials": n_trials,
+            "optimisation_metric": trainer.optimisation_metric,
+            "validation": trainer.validation_summary(),
+            "metrics": trainer.training_metrics,
+            "walk_forward": trainer.walk_forward_results,
+            "best_params": trainer.best_params,
+            "shap_importance": shap_top,
+            "training_seconds": round(duration, 2),
+        }
+        meta = _jsonable(meta)
+        (model_dir / "meta.json").write_text(json.dumps(meta, indent=2))
+        return meta
+
+    # ------------------------------------------------------------- registry
+
+    def list_models(self) -> list[dict[str, Any]]:
+        out = []
+        for meta_path in sorted(self.models_dir.glob("*/meta.json"), reverse=True):
+            meta = json.loads(meta_path.read_text())
+            out.append(
+                {
+                    k: meta.get(k)
+                    for k in (
+                        "model_id",
+                        "name",
+                        "created_at",
+                        "task",
+                        "target",
+                        "template",
+                        "time_column",
+                        "metrics",
+                    )
+                }
+                | {"validation_strategy": (meta.get("validation") or {}).get("strategy")}
+            )
+        return out
+
+    def get_model(self, model_id: str) -> dict[str, Any]:
+        return json.loads((self._model_dir(model_id) / "meta.json").read_text())
+
+    def load_trainer(self, model_id: str) -> AutoXGBTrainer:
+        return AutoXGBTrainer.load(self._model_dir(model_id) / "model.pkl")
+
+    def _model_dir(self, model_id: str) -> Path:
+        if not model_id or "/" in model_id or "\\" in model_id or model_id.startswith("."):
+            raise WorkspaceError(f"Invalid model id: {model_id!r}")
+        d = self.models_dir / model_id
+        if not (d / "meta.json").exists():
+            raise WorkspaceError(f"Unknown model id: {model_id!r}")
+        return d
+
+    # ------------------------------------------------------- predict/explain
+
+    def _features_for(self, meta: dict[str, Any], df: pd.DataFrame) -> pd.DataFrame:
+        X = df.drop(columns=[meta["target"]], errors="ignore")
+        missing = [c for c in meta["input_columns"] if c not in X.columns]
+        if missing:
+            raise WorkspaceError(f"Input is missing columns the model was trained on: {missing}")
+        X = X[meta["input_columns"]]
+        if meta.get("template"):
+            X = _get_template(meta["template"]).engineer_features(X)
+        return X
+
+    def predict(
+        self,
+        model_id: str,
+        data_path: str | Path | None = None,
+        records: list[dict[str, Any]] | None = None,
+        max_rows: int = 100,
+    ) -> dict[str, Any]:
+        meta = self.get_model(model_id)
+        if (data_path is None) == (records is None):
+            raise WorkspaceError("Provide exactly one of data_path or records")
+        df = self.load_data(data_path) if data_path is not None else pd.DataFrame(records)
+        X = self._features_for(meta, df)
+        trainer = self.load_trainer(model_id)
+        preds = trainer.predict(X)
+        out: dict[str, Any] = {
+            "model_id": model_id,
+            "n_rows": int(len(X)),
+            "truncated": bool(len(X) > max_rows),
+            "predictions": _jsonable(list(preds[:max_rows])),
+        }
+        if trainer.task == "classification":
+            proba = trainer.predict_proba(X)[:max_rows]
+            out["classes"] = _jsonable(list(trainer.classes_))
+            out["probabilities"] = _jsonable(np.round(proba, 6))
+        return out
+
+    def explain(
+        self,
+        model_id: str,
+        data_path: str | Path | None = None,
+        top_k: int = 10,
+        row_index: int | None = None,
+        n_samples: int = 500,
+    ) -> dict[str, Any]:
+        """Global SHAP importance (mean |SHAP|), optionally a single-row breakdown."""
+        meta = self.get_model(model_id)
+        if data_path is None:
+            if row_index is not None:
+                raise WorkspaceError("row_index needs data_path")
+            return {
+                "model_id": model_id,
+                "source": "computed at training time on the held-out set",
+                "top_features": (meta.get("shap_importance") or [])[:top_k],
+            }
+        trainer = self.load_trainer(model_id)
+        df = self.load_data(data_path)
+        X = self._features_for(meta, df)
+        X_enc = trainer.preprocessor.transform(X)
+
+        from autoxgb.explainability.shap_analyzer import SHAPAnalyzer
+
+        sample = X_enc if len(X_enc) <= n_samples else X_enc.sample(n=n_samples, random_state=0)
+        analyzer = SHAPAnalyzer(trainer.model).fit(sample)
+        analyzer.explain(sample)
+        imp = analyzer.get_feature_importance().head(top_k)
+        out: dict[str, Any] = {
+            "model_id": model_id,
+            "source": f"mean |SHAP| over {len(sample)} rows of {Path(data_path).name}",
+            "top_features": [
+                {"feature": r.feature, "mean_abs_shap": float(r.importance)}
+                for r in imp.itertuples()
+            ],
+        }
+        if row_index is not None:
+            if not 0 <= row_index < len(X_enc):
+                raise WorkspaceError(f"row_index out of range (0..{len(X_enc) - 1})")
+            row = X_enc.iloc[[row_index]]
+            vals = analyzer.explain(row)[0]
+            order = np.argsort(-np.abs(vals))[:top_k]
+            out["row"] = {
+                "row_index": row_index,
+                "base_value": float(np.ravel(analyzer.base_values)[0]),
+                "contributions": [
+                    {
+                        "feature": row.columns[i],
+                        "value": _jsonable(row.iloc[0, i]),
+                        "shap": float(vals[i]),
+                    }
+                    for i in order
+                ],
+            }
+        return _jsonable(out)
+
+    def _shap_importance(
+        self, trainer: AutoXGBTrainer, X: pd.DataFrame, top_k: int = 20
+    ) -> list[dict[str, Any]]:
+        try:
+            from autoxgb.explainability.shap_analyzer import SHAPAnalyzer
+
+            X_eval = trainer.holdout_features_ if trainer.holdout_features_ is not None else X
+            X_enc = trainer.preprocessor.transform(X_eval)
+            if len(X_enc) > 500:
+                X_enc = X_enc.sample(n=500, random_state=0)
+            analyzer = SHAPAnalyzer(trainer.model).fit(X_enc)
+            analyzer.explain(X_enc)
+            imp = analyzer.get_feature_importance().head(top_k)
+            return [
+                {"feature": r.feature, "mean_abs_shap": round(float(r.importance), 6)}
+                for r in imp.itertuples()
+            ]
+        except Exception as exc:  # SHAP is best-effort; never fail a training run on it
+            return [{"error": f"SHAP unavailable: {exc}"}]
+
+    # ------------------------------------------------------------ model card
+
+    def model_card(
+        self,
+        model_id: str,
+        intended_use: list[str] | None = None,
+        limitations: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Generate (and save) a Markdown model card from the stored training record."""
+        from autoxgb.reporting.model_card import ModelCardGenerator
+
+        meta = self.get_model(model_id)
+        val = meta.get("validation") or {}
+        card = ModelCardGenerator(
+            model_name=meta["name"],
+            model_version=meta["model_id"],
+            model_type="XGBoost (AutoXGBoost)",
+            task_type=meta["task"],
+        )
+        card.add_training_details(
+            n_samples=meta["n_rows"],
+            n_features=meta["n_features"],
+            training_duration=meta.get("training_seconds"),
+            validation_strategy=val.get("description", val.get("strategy", "holdout")),
+            test_size=val.get("test_size", 0.2),
+        )
+        card.add_performance_metrics(meta.get("metrics") or {}, dataset=val.get("holdout_label", "holdout"))
+        wf = meta.get("walk_forward")
+        if wf:
+            card.add_performance_metrics(
+                {f"{k} (mean over {wf['n_splits']} folds)": v for k, v in wf["mean"].items()}
+                | {f"{k} (std)": v for k, v in wf["std"].items()},
+                dataset="walk-forward",
+            )
+        shap_imp = [s for s in meta.get("shap_importance") or [] if "feature" in s]
+        card.add_feature_info(
+            feature_names=meta["input_columns"],
+            feature_importance={s["feature"]: s["mean_abs_shap"] for s in shap_imp},
+        )
+        steps = [
+            "Missing-value imputation, categorical encoding and scaling (AutoEncoder)",
+        ]
+        if meta.get("template"):
+            steps.insert(0, f"Domain feature engineering: template `{meta['template']}`")
+        if meta.get("time_column"):
+            steps.append(f"Rows ordered by `{meta['time_column']}`; time column excluded from features")
+        card.add_preprocessing_steps(steps)
+        card.add_hyperparameters(meta.get("best_params") or {})
+        card.add_intended_use(
+            intended_use
+            or [
+                f"Decision support for predicting `{meta['target']}` on data drawn from the same "
+                "population and period as the training set.",
+                "Outputs should be reviewed by a qualified person; this model does not make decisions.",
+            ]
+        )
+        default_limits = [
+            "Performance was measured on the validation scheme described above only; "
+            "it is not a guarantee of future performance.",
+            "Re-validate after any change in data source, population or market regime.",
+        ]
+        if meta.get("time_column") is None:
+            default_limits.append(
+                "Validation used a random holdout. If rows are time-ordered, retrain with "
+                "`time_column` set to get an out-of-time estimate."
+            )
+        card.add_limitations(limitations or default_limits)
+        card.add_ethical_considerations(
+            [
+                "Check features for protected attributes or close proxies before use in "
+                "credit or other regulated decisions (see `autoxgb.reporting.BiasAnalyzer`).",
+                "SHAP values explain the model, not the underlying causal process.",
+            ]
+        )
+        text = card.generate()
+        if shap_imp:
+            text = text.replace(
+                "### Top 10 Most Important Features",
+                "### Top 10 Most Important Features (mean |SHAP| on held-out data)",
+            )
+        path = self._model_dir(model_id) / "model_card.md"
+        path.write_text(text)
+        return {"model_id": model_id, "path": str(path), "markdown": text}
+
+
+def _get_template(name: str):
+    from autoxgb.templates import get_registry
+
+    registry = get_registry()
+    if name not in registry.list_templates():
+        raise WorkspaceError(f"Unknown template {name!r}; available: {registry.list_templates()}")
+    return registry.get_template(name)
+
+
+def list_templates() -> list[dict[str, Any]]:
+    from autoxgb.templates import get_registry
+
+    registry = get_registry()
+    out = []
+    for name in registry.list_templates():
+        t = registry.get_template(name)
+        out.append(
+            {
+                "name": name,
+                "domain": t.domain,
+                "use_case": t.use_case,
+                "description": t.description,
+                "required_features": t.required_features,
+                "optional_features": t.optional_features,
+            }
+        )
+    return out
+
+
+def _looks_like_time(series: pd.Series, name: str) -> bool:
+    if pd.api.types.is_datetime64_any_dtype(series):
+        return True
+    import re
+
+    tokens = set(re.split(r"[^a-z0-9]+|_", name.lower()))
+    if not tokens & {"date", "time", "timestamp", "datetime", "period", "month", "year", "week", "day", "dt", "ts"}:
+        return False
+    if pd.api.types.is_numeric_dtype(series):
+        # Integer years, yyyymmdd stamps or epoch seconds; not small codes like -1/+1.
+        return bool(pd.api.types.is_integer_dtype(series) and series.dropna().min() >= 1000)
+    sample = series.dropna().astype(str).head(20)
+    if sample.empty:
+        return False
+    parsed = pd.to_datetime(sample, errors="coerce", format="mixed")
+    return bool(parsed.notna().mean() > 0.8)

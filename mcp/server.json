@@ -1,0 +1,56 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.esploro-group/autoxgb",
+  "title": "AutoXGBoost",
+  "description": "AutoML for financial tabular data: XGBoost, walk-forward validation, SHAP, model cards.",
+  "version": "0.5.0",
+  "websiteUrl": "https://github.com/esploro-group/autoxgb",
+  "repository": {
+    "url": "https://github.com/esploro-group/autoxgb",
+    "source": "github"
+  },
+  "icons": [
+    {
+      "src": "https://raw.githubusercontent.com/esploro-group/.github/main/profile/assets/logo.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": ["any"]
+    }
+  ],
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "autoxgboost",
+      "version": "0.5.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "AUTOXGB_HOME",
+          "description": "Workspace directory for trained models, metadata and model cards (default ~/.autoxgb).",
+          "format": "filepath",
+          "isRequired": false
+        },
+        {
+          "name": "AUTOXGB_ALLOWED_DIRS",
+          "description": "Optional path-separator-delimited allowlist of directories the server may read datasets from.",
+          "isRequired": false
+        },
+        {
+          "name": "AUTOXGB_MCP_WORKERS",
+          "description": "Number of concurrent training jobs (default 1).",
+          "default": "1",
+          "isRequired": false
+        }
+      ]
+    }
+  ]
+}
