@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    env:
+      OMP_NUM_THREADS: "1"
+      AUTOXGB_PROGRESS_BAR: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+      - name: Install
+        run: uv sync --all-extras
+      - name: Lint
+        run: uv run ruff check src tests
+      - name: Test
+        run: uv run pytest -q
+      - name: CLI smoke test
+        run: |
+          uv run autoxgb --version
+          uv run autoxgb train examples/sample_classification.csv target --n-trials 2 --output /tmp/smoke
+      - name: MCP server.json version matches package
+        run: |
+          uv run python - <<'PY'
+          import json, autoxgb
+          meta = json.load(open("mcp/server.json"))
+          assert meta["version"] == autoxgb.__version__, (meta["version"], autoxgb.__version__)
+          assert all(p["version"] == autoxgb.__version__ for p in meta["packages"])
+          print("server.json OK", meta["version"])
+          PY
+
+  studio:
+    name: Studio UI build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: studio-ui/dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: studio-ui/dashboard/package-lock.json
+      - run: npm ci
+      - run: npm run build

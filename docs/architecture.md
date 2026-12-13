@@ -1,79 +1,69 @@
-# AutoXGBoost Architecture
+# Architecture
 
-AutoXGBoost weaves together a high-accuracy XGBoost engine, an orchestration LLM, and an operational backbone that keeps models explainable and production-ready. This document captures the target architecture for the full platform and highlights the responsibilities of each layer.
+AutoXGBoost is a Python library with four front ends: the CLI, the Python and
+scikit-learn API, the MCP server and the Studio UI. All four share one training
+engine.
 
-## High-Level Layout
+```mermaid
+flowchart LR
+    subgraph Frontends
+        CLI["autoxgb CLI<br/>(Typer)"]
+        PY["Python API<br/>AutoXGBTrainer · AutoXGBClassifier"]
+        MCP["MCP server<br/>autoxgb mcp (stdio / HTTP)"]
+        UI["Studio UI<br/>Vue 3 + Vite"]
+    end
+    UI -->|REST| API["Studio API<br/>FastAPI + SQLite"]
+    MCP --> WS["Workspace<br/>~/.autoxgb/models/&lt;id&gt;"]
+    CLI --> ENG
+    PY --> ENG
+    API --> ENG
+    WS --> ENG
+    subgraph ENG["Engine"]
+        PRE["AutoEncoder<br/>impute · encode · scale"]
+        SPLIT["Validation<br/>walk-forward folds + gap<br/>out-of-time holdout"]
+        OPT["Optuna TPE"]
+        XGB["XGBoost"]
+        PRE --> SPLIT --> OPT --> XGB
+    end
+    XGB --> EXP["SHAP TreeExplainer"]
+    XGB --> CARD["Model card"]
+    XGB --> OUT["MLflow pyfunc · ONNX"]
 ```
-User Interfaces ──> LLM Orchestrator ──> Data Integration ──> AutoXGBoost Engine ──> MLOps & Storage
-```
 
-### User Interfaces
-- Web dashboard for experiment management, reporting, and conversational control.
-- CLI and notebook integrations for practitioners who prefer code-first workflows.
-- API clients that submit training jobs, retrieve artifacts, and trigger retraining.
+## Modules (`src/autoxgb/`)
 
-#### Single-Command CLI Contract
-- Canonical entry: `autoxgb train <data-source>` executes ingestion, preprocessing, training, evaluation, and reporting in one step.
-- Key flags: `--target`, `--task`, `--time-column`, `--id-column`, `--metric`, `--report`.
-- Default behavior: auto-detects task type, applies time-aware validation when a time column is supplied, outputs model + metrics + SHAP artifacts + narrative report within a run directory.
-- Extensibility: additional options map to orchestrator functions (custom feature recipes, registry destinations) as capabilities expand.
-- Reference: see `docs/cli-reference.md` for detailed flag semantics, configuration precedence, and examples.
+| Module | Role |
+| --- | --- |
+| `training/trainer.py` | `AutoXGBTrainer`: label encoding, holdout, walk-forward folds, Optuna objective, final fit, save/load |
+| `training/optimizer.py` | Search space and Optuna study |
+| `preprocessing/encoder.py` | `AutoEncoder`: type detection, imputation, one-hot/label encoding, scaling |
+| `validation/splitter.py` | `TimeSeriesSplitter` (expanding window, gap) and stratified splits |
+| `explainability/shap_analyzer.py` | SHAP values, importance, plots |
+| `reporting/` | Model cards, dataset diagnostics, bias analysis |
+| `templates/` | Domain templates (`finance_credit_scoring`, `finance_fraud_detection`, others) |
+| `temporal/` | Forecasting: lag/rolling/seasonal/holiday features and `TemporalForecaster` |
+| `mlops/` | Drift detection, performance monitoring, a local model registry |
+| `sklearn.py` | `AutoXGBClassifier`, `AutoXGBRegressor` |
+| `integrations/` | MLflow and ONNX |
+| `workspace.py` | File-based model store used by the MCP server: `models/<id>/model.pkl`, `meta.json`, `model_card.md` |
+| `mcp_server.py` | MCP tools, resources and prompt, and a background job manager for training |
+| `api/server.py` | Studio REST API. Training runs as FastAPI background tasks and reports per-trial progress |
+| `datasets.py` | Downloaders for public data (UCI credit default, FRED Treasury yields) |
 
-### LLM Orchestrator
-- Interprets natural language requests, classifies tasks, and maps them to engine functions.
-- Generates human-readable summaries and reports from model metrics and SHAP values.
-- Maintains guardrails for safe prompt execution and captures telemetry for auditing.
+## Design choices
 
-### AutoXGBoost Engine
-- Handles data ingestion, schema inference, and preprocessing (imputation, encoding, scaling).
-- Runs automated hyperparameter optimization (Optuna-based search with LLM-informed priors).
-- Produces evaluation metrics, cross-validation artifacts, and SHAP explainability outputs.
-- Supports batch inference for tabular problems and baseline time-series workflows (time-aware splits, lag/rolling features), with streaming endpoints planned in later phases.
+- **Preprocessing inside the model.** Every saved artifact (`model.pkl`,
+  MLflow pyfunc, the MCP workspace) contains the fitted encoder, so callers
+  pass raw frames.
+- **No look-ahead by construction.** With a time column, the encoder is
+  refitted per fold and the holdout is the most recent block. See
+  [time-series-validation.md](time-series-validation.md).
+- **Long jobs are asynchronous.** The MCP `train_model` tool returns a job id
+  and `get_job` reports Optuna progress. The Studio API stores progress in
+  SQLite, and the UI polls it.
+- **Local first.** Studio uses SQLite and the local filesystem, and the MCP
+  server uses a directory. Neither has authentication. Both bind to
+  `127.0.0.1` by default.
 
-### Data Integration & Governance Layer
-- Connectors for batch files, data warehouses (Snowflake, BigQuery, Redshift, Databricks), and SaaS systems capture datasets securely.
-- Schema inference, data contracts, and quality gates validate incoming data before it reaches the engine.
-- Metadata, lineage, and access controls synchronize with enterprise catalogs to meet governance standards.
-- Future streaming adapters (Kafka/Redis) feed low-latency feature stores and inference services.
-- Refer to `docs/data-governance.md` for detailed sourcing, quality, and governance workflows.
-
-### MLOps & Storage Layer
-- MLflow or equivalent registry for models, datasets, and experiment metadata.
-- Drift detection services monitoring feature distributions and performance decay.
-- Workflow scheduler (Celery/Dramatiq) that manages retraining, backfills, and reporting jobs.
-- Persistent storage (PostgreSQL, object storage) for artifacts, reports, and user data.
-- Compliance artifacts (model cards, bias reports, audit logs) captured alongside model versions for governance workflows.
-
-## Data & Control Flow
-1. Users issue single-command requests via the dashboard, CLI, or API.
-2. Data integration layer fetches or receives datasets, validates schemas, and enforces quality gates.
-3. The LLM Orchestrator parses intent, enriches requests with defaults, and calls engine APIs.
-4. The engine orchestrates data prep, model training, evaluation, and SHAP analysis.
-5. Outputs and metrics flow back to the LLM for narrative generation and to the dashboard for visualization.
-6. Compliance artifacts (model cards, bias reports, audit logs) are generated and stored alongside run metadata.
-7. Models, metrics, and lineage metadata are versioned in the registry.
-8. Drift monitors consume production telemetry and schedule retraining via background workers.
-
-## LLM Integration Points
-- Prompt-driven pipeline creation (“train a churn model targeting churn_flag”).
-- Narrative summaries for dashboards and compliance documentation.
-- Root-cause analysis notifications when drift or performance drops are detected.
-- Conversational assistants that accept follow-up instructions (e.g., adjust metrics, engineer features).
-
-## Security & Compliance Considerations
-- Authentication and authorization across UI, API, and LLM endpoints.
-- Prompt sanitization and output validation to avoid unintended job execution.
-- Audit logging for all model lifecycle events and LLM-generated recommendations.
-- Configurable data retention policies aligned with industry regulations.
-
-## Scalability Notes
-- Stateless orchestrator and API pods behind a load balancer.
-- Task queues isolate training workloads from synchronous API traffic.
-- Configurable workers tuned for CPU/GPU requirements of XGBoost and SHAP.
-
-## Future Enhancements
-- Fine-tuned LLM specializing in tabular ML reasoning and AutoML task planning.
-- Pluggable feature engineering library supporting vertical-specific transformations.
-- Visual pipeline editor synchronizing with the underlying orchestration graph.
-- Policy-driven evaluation suites for bias detection and fairness reporting.
-- Streaming inference connectors (Kafka/Redis) and low-latency scoring services for advanced temporal workloads.
+`src/autoxgb/workers/` contains task definitions for the optional
+[FastWorker](https://pypi.org/project/fastworker/) queue. Studio does not use them.

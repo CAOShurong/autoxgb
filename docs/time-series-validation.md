@@ -1,33 +1,74 @@
-# Baseline Time-Series Validation Plan
+# Walk-forward validation
 
-Stage 1 introduces foundational time-series support focused on single-command ease-of-use. This document outlines the minimum validation required before release to ensure the experience is reliable.
+Financial data is time-ordered. A random train/test split lets the model learn
+from rows that come after the rows it is scored on. On market, credit and fraud
+data that leakage inflates scores, sometimes badly. If you give AutoXGBoost a
+time column, the whole pipeline respects time order.
 
-## Objectives
-- Guarantee chronological integrity in training, validation, and testing flows.
-- Provide guardrails against common leakage patterns when lag features are synthesized automatically.
-- Verify that narrative reports accurately describe temporal splits and feature importance.
+## What happens with `time_column`
 
-## Test Matrix
-| Scenario | Dataset | Expectations |
-| -------- | ------- | ------------ |
-| Single series forecasting | Synthetic daily sales with trend + seasonality | Train/validation split respects order; lag features generated up to default horizon; evaluation metrics (RMSE, MAPE) reported; SHAP explanations reference lagged features. |
-| Multiple entities | Retail transactions labeled by store_id and date | `--id-column store_id --time-column date` keeps entity separation; lag features computed per entity; cross-entity leakage prevented. |
-| Classification over time | Churn dataset with signup_date and churn_flag | Chronological split avoids future records in training set; time-aware evaluation uses ROC-AUC and PR-AUC; LLM report highlights temporal drift indicators. |
-| Missing timestamps | Dataset missing values in `event_time` column | CLI emits actionable warning; defaults to standard train/validation split unless user confirms coercion; ensures run completes without silent fallbacks. |
+```python
+trainer = AutoXGBTrainer(time_column="date", n_splits=5, gap=1, metric="roc_auc", n_trials=30)
+trainer.fit(X, y, test_size=0.2)   # X contains "date"
+```
 
-## Validation Steps
-1. **Command Execution:** Run `autoxgb train` with each scenario, verifying that the workflow completes with exit code 0 and emits model, metrics JSON, SHAP plots, and Markdown report.
-2. **Chronological Split Check:** Inspect saved metadata to confirm latest timestamps land in validation/test partitions only.
-3. **Lag Feature Audit:** Ensure generated features are limited to historical values (no leakage) and naming scheme is documented in artifacts.
-4. **Metrics Consistency:** Cross-validate reported metrics against manual calculations or scikit-learn baselines.
-5. **Narrative Accuracy:** Review LLM-generated summaries for factual correctness regarding time windows, top features, and recommended retraining cadence.
+1. **Sort.** Rows are stably sorted by `time_column`, and the column is then
+   dropped from the features.
+2. **Out-of-time holdout.** The most recent `test_size` fraction of rows is
+   set aside. It is never used for tuning. The `gap` rows just before it are
+   dropped, so labels that look forward (such as "next week's sign") cannot
+   overlap the holdout.
+3. **Expanding-window folds.** The remaining rows are split into `n_splits`
+   folds by `TimeSeriesSplitter`. Each fold trains on every row before its test
+   window, minus `gap` embargoed rows. Fold *k*'s test window always starts
+   after its training window ends.
+4. **Per-fold preprocessing.** Imputation, encoding and scaling are refitted
+   on each fold's training rows only.
+5. **Tuning.** Optuna maximises the mean fold score (scores are negated for
+   loss metrics).
+6. **Final fit and report.** The best parameters are refitted on all
+   pre-holdout rows and scored once on the holdout. The results are available
+   in three places:
+   - `trainer.walk_forward_results`: per-fold metrics for the chosen parameters, plus their mean and sd;
+   - `trainer.validation_info`: train and holdout periods, fold boundaries and a one-line description;
+   - `trainer.training_metrics`: holdout metrics.
 
-## Tooling
-- Unit tests using pytest fixtures to simulate temporal datasets.
-- Integration harness that runs CLI commands and inspects output directories.
-- Optional notebook smoke tests for manual verification prior to release.
+The same path is used by the CLI (`--time-column`), the sklearn wrappers
+(`time_column=`), the MCP `train_model` tool and Studio's *Time column*
+field. The model card records the strategy.
 
-## Exit Criteria
-- All scenarios pass automated integration tests on CI.
-- Manual review signs off on narrative clarity for at least two sample runs.
-- Documented known limitations (e.g., no multi-step probabilistic forecasts yet) are reflected in README and release notes.
+Without a time column, AutoXGBoost uses a random holdout (stratified for
+classification). It says so in its output, so you can tell which scheme
+produced a number.
+
+## Choosing `gap`
+
+Set `gap` to at least the label horizon, measured in rows. For a label built
+from the next 5 rows, use `gap=5`. If features use trailing windows that could
+straddle the boundary, a larger gap is safer.
+
+## Reading the results honestly
+
+`examples/walk_forward_rates.py` builds a weekly panel from three public FRED
+Treasury series. The label is the sign of next week's change in the 10-year
+yield. Here is one run (1,914 weeks; 15 trials; gap 1; ROC AUC; seed 42):
+
+| | ROC AUC |
+| --- | --- |
+| Walk-forward folds | 0.5805, 0.5009, 0.5161, 0.5261, 0.5839 (mean 0.5415 ± 0.0342) |
+| Out-of-time holdout, 2019-08-09 → 2026-12-04 (383 weeks) | 0.5028 |
+
+The holdout is at chance. The folds look slightly better, but the fold mean is
+what Optuna maximised when it picked the hyperparameters, so it is biased upward. The holdout is the
+number to believe. This is the expected outcome for weekly rate direction, and
+it is exactly what the validation is meant to reveal.
+
+## Limitations
+
+- Walk-forward handles one time-ordered sequence. For panels of many entities
+  (loans, cards), it splits on the time column across all entities. It does not
+  group by entity.
+- The holdout is a single period. Look at the fold spread before trusting any
+  single number.
+- Features are your responsibility. AutoXGBoost cannot detect a feature that
+  was computed with future information before it reached the trainer.

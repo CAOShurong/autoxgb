@@ -1,12 +1,8 @@
-"""
-AutoXGBoost - Automated XGBoost training with governance and explainability.
+"""AutoXGBoost: AutoML for financial tabular data, built around XGBoost.
 
-Stages 1-5 Complete:
-- Stage 1: Core Engine (automated preprocessing, hyperparameter optimization)
-- Stage 2: Explainability (SHAP analysis, reporting)
-- Stage 3: Continuous Operations (drift monitoring, retraining)
-- Stage 4: Domain Templates (industry-specific pipelines)
-- Stage 5: Advanced Temporal (time-series forecasting, seasonal decomposition)
+Automated preprocessing, Optuna tuning, walk-forward validation with an
+out-of-time holdout, SHAP explanations, model cards, an MCP server and a
+scikit-learn estimator API.
 """
 
 __version__ = "0.5.0"

@@ -5,6 +5,49 @@ All notable changes to AutoXGBoost will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Preparation for open source.
+
+### Added
+- **Walk-forward validation in `AutoXGBTrainer`.** `time_column`, `n_splits` and `gap`
+  give expanding-window folds with per-fold preprocessing and an out-of-time holdout.
+  Results are in `walk_forward_results` and `validation_info`. Also new:
+  `metric=` selects the optimisation target, and `log_loss` is reported.
+- CLI `train` options `--time-column`, `--n-splits`, `--gap` and `--metric`, plus a fold table.
+- **MCP server** (`autoxgb mcp`, `autoxgb-mcp`) on the official MCP Python SDK, with
+  stdio and streamable-HTTP transports. It has 10 tools, job-based training with progress,
+  resources, a prompt, a workspace directory and an optional data-directory allowlist.
+  `mcp/server.json` is included for the MCP registry.
+- `autoxgb.sklearn.AutoXGBClassifier` / `AutoXGBRegressor`.
+- `autoxgb.integrations.mlflow.log_to_mlflow` (a pyfunc that takes raw frames, per-fold
+  metrics and the model card) and `autoxgb.integrations.onnx.export_onnx`.
+- `autoxgb.datasets`: runtime downloaders for UCI credit default and FRED Treasury yields.
+- Examples: a walk-forward rates study, a credit-default notebook, and OpenAI Agents SDK and
+  LangChain MCP clients.
+- Studio: a time-column field, live Optuna progress, a walk-forward fold table, SHAP on
+  held-out rows, and model-card generation and download (`GET /api/experiments/{id}/model-card`).
+- CI workflow, `SECURITY.md`, `CODE_OF_CONDUCT.md`, and screenshots.
+
+### Fixed
+- Categorical imputation crashed (`ValueError: 2`). Multiclass targets and non-0/1
+  labels (such as -1/+1 or strings) now work.
+- `TimeSeriesSplitter` with `gap` produced too few folds.
+- Forecasting on short series dropped every feature.
+- The Studio UI sent camelCase fields, so the API rejected new experiments (422).
+  Experiment detail failed to parse metrics.
+- `autoxgb forecast` failed because `pandas` was used before it was imported. `autoxgb worker` imported a module that does not exist (the command was removed).
+- Importing `autoxgb.api.server` no longer creates `data/autoxgb.db` as a side effect.
+
+### Changed
+- `autoxgb serve` binds to `127.0.0.1` by default.
+- `pandas<3` is pinned until the preprocessing is verified on pandas 3.
+- The ruff configuration now targets py312 and lints `E,F,W,B`. `src` and `tests` pass.
+
+### Removed
+- Committed `node_modules`, runtime `data/` (SQLite database and uploaded CSVs), and
+  internal planning documents.
+
 ## [0.1.0] - 2025-01-14
 
 ### Added - Stage 1: Core Engine 🎉
@@ -575,34 +618,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Very short series (< 2 * period) may have limited decomposition quality
 - Multiple complex seasonalities may need manual handling
 - Missing data handled gracefully but imputation may improve results
-
-## [Unreleased]
-
-### Planned for Stage 6: Human-in-the-Loop Studio
-- Interactive pipeline editor (Jupyter/Streamlit extension)
-- LLM-powered conversational controls
-- Visual data pipeline builder
-- Interactive hyperparameter tuning
-- Conversational workflow modifications
-- Guided feature engineering suggestions
-- Experiment rollback and comparisons
-
-### Planned for Stage 7: SaaS Platform
-- Multi-tenant architecture
-- REST API endpoints for model training and prediction
-- Web-based model management dashboard
-- User authentication and authorization
-- API key management
-- Usage analytics and billing
-- Team workspaces and governance controls
-
----
-
-## Version History
-
-- **0.1.0** (2025-01-14): Stage 1 - Core Engine complete
-- **Upcoming**: Stage 2 - Explainable Experience (Q1 2025)
-- **Future**: Stage 3 - Continuous Operations (Q2 2025)
 
 ## Links
 

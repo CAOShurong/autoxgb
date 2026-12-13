@@ -1,89 +1,107 @@
-# CLI Reference
-
-AutoXGBoost exposes a single-command interface designed for rapid training and evaluation. This guide documents the `autoxgb` CLI, its flag semantics, and how configuration values are resolved.
-
-## Command Overview
+# CLI reference
 
 ```
-autoxgb train <data-source> [FLAGS]
+autoxgb [--version] COMMAND [ARGS]...
 ```
 
-- `<data-source>` accepts a local file path (CSV/Parquet), directory, or registered dataset URI.
-- Output artifacts (model, metrics, SHAP plots, narrative report) are written to a timestamped run directory unless overridden via `--output`.
+| Command | What it does |
+| --- | --- |
+| `train` | Preprocess, tune with Optuna, fit XGBoost and save the model and a report |
+| `validate` | Score a saved model on new labelled data |
+| `explain` | SHAP summary, importance and waterfall plots for a saved model |
+| `forecast` | Single-series forecasting with automatic lag, rolling and calendar features |
+| `serve` | Run the Studio API (FastAPI + SQLite) |
+| `mcp` | Run the MCP server (stdio or streamable HTTP) |
 
-## Flag Reference
+Run `autoxgb COMMAND --help` for the authoritative option list. The tables
+below match `--help` for version 0.5.0.
 
-| Flag | Type | Default | Description |
-| ---- | ---- | ------- | ----------- |
-| `--target` | string | _required_ | Name of target column. |
-| `--task` | `auto` \| `classification` \| `regression` | `auto` | Task hint. `auto` infers from target type. |
-| `--time-column` | string | `None` | Enables time-aware validation splits and baseline lag feature synthesis. |
-| `--id-column` | string | `None` | Identifier for entity-level lag features; required for multi-entity temporal datasets. |
-| `--metric` | string | `auto` | Primary optimization metric. `auto` selects based on task (e.g., logloss, rmse). |
-| `--eval-metrics` | list | task-specific set | Additional metrics to report (comma-separated). |
-| `--n-trials` | int | `50` | Number of Optuna trials for hyperparameter search. |
-| `--max-runtime` | duration | `None` | Training time budget (e.g., `30m`, `2h`). |
-| `--report` | path | `<run>/report.md` | Location for the LLM-authored Markdown summary. |
-| `--output` | path | `<cwd>/autoxgb_runs/<timestamp>` | Root directory for artifacts. |
-| `--config` | path | auto-discovery | Path to YAML/TOML config file (see below). |
-| `--registry` | string | `None` | Registry target (e.g., MLflow URI) for storing model artifacts. |
-| `--project` | string | `default` | Logical project name used for run grouping. |
-| `--seed` | int | `None` | Random seed for reproducibility. |
-| `--keep-temp` | flag | `False` | Preserve intermediate artifacts (e.g., prepared datasets). |
-| `--silent` | flag | `False` | Reduce console output (errors still propagate). |
+## `autoxgb train DATA_PATH TARGET`
 
-## Environment Variables
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--task` | `auto` | `classification`, `regression` or `auto`. Auto picks classification for low-cardinality targets |
+| `--output`, `-o` | `autoxgb_output` | Where `model.pkl` and `training_report.txt` are written |
+| `--test-size` | `0.2` | Holdout fraction. With `--time-column`, this is the most recent fraction of rows |
+| `--n-trials` | `100` | Optuna trials |
+| `--time-column` | none | Column that orders rows in time. It enables walk-forward tuning and an out-of-time holdout, and it is dropped from the features |
+| `--n-splits` | `5` | Walk-forward folds (only with `--time-column`) |
+| `--gap` | `0` | Rows embargoed between each train window and the test window that follows it |
+| `--metric` | task default | Metric to optimise: `f1_score`, `roc_auc`, `accuracy`, `log_loss` (classification) or `rmse`, `mae`, `r2_score` (regression) |
+| `--random-seed` | `42` | Seed for Optuna, the splits and XGBoost |
 
-Any flag attributable to a configuration parameter can be set via environment variable `AUTOXGB_<UPPER_SNAKE>`. Examples:
+Example, on the FRED weekly rates frame that `examples/walk_forward_rates.py --csv-out rates_weekly.csv` writes:
 
-```
-export AUTOXGB_METRIC=auc
-export AUTOXGB_TIME_COLUMN=event_time
-export AUTOXGB_CONFIG=/path/to/autoxgb.yaml
-```
-
-Environment values apply when corresponding CLI flags are absent.
-
-## Config Files
-
-Config files capture reusable defaults:
-
-```yaml
-# autoxgb.yaml
-target: churn_flag
-task: auto
-metric: auc
-n_trials: 75
-time_column: signup_date
-id_column: customer_id
-output: ./runs
-report: ./reports/latest.md
-registry:
-  type: mlflow
-  uri: http://mlflow.local:5000
+```bash
+autoxgb train rates_weekly.csv next_week_sign --time-column date \
+  --n-splits 5 --gap 1 --metric roc_auc --n-trials 15 --output ./rates_model
 ```
 
-### Discovery Order
-1. Path provided via `--config`.
-2. `$AUTOXGB_CONFIG` environment variable.
-3. `autoxgb.{yaml,toml,json}` in current working directory.
-4. `~/.config/autoxgb/config.yaml`.
+The command prints a fold table (train rows, test window dates, metrics) and
+its mean ± sd, followed by metrics on the out-of-time holdout. See
+[time-series-validation.md](time-series-validation.md).
 
-Values parsed from config files are applied before environment variables and CLI flags override them.
+Set `AUTOXGB_PROGRESS_BAR=0` to turn off Optuna's progress bar, for example in CI logs.
 
-## Precedence
+## `autoxgb validate DATA_PATH MODEL_PATH TARGET`
 
-1. **CLI Arg** – immediate instruction.
-2. **Environment** – set per shell or process.
-3. **Config file** – project or user defaults.
-4. **Built-in default** – maintained by AutoXGBoost.
+Loads `MODEL_PATH` (a `model.pkl` from `train`), scores it on `DATA_PATH`, and
+writes `validation_report.txt` and `predictions.csv` to `--output`
+(default `validation_output`). Use data the model has not seen. Scoring the
+training file reports in-sample numbers.
 
-## Error Handling
+## `autoxgb explain MODEL_PATH DATA_PATH`
 
-- Missing required flags (`--target`) result in immediate error and exit code 2.
-- Conflicting settings (e.g., `--task regression` with categorical target detection) trigger a warning; CLI honors explicit flag while logging the conflict.
-- Invalid config format surfaces the offending path and line number when possible.
+Writes the following to `--output` (default `explanations`):
 
-## Extending the CLI
+- `shap_summary.png` and `shap_importance.png`;
+- three waterfall plots;
+- `feature_importance.csv`;
+- `shap_report.txt`.
 
-Future stages will introduce subcommands (e.g., `autoxgb explain`, `autoxgb deploy`). All new functionality should adhere to the same precedence rules and support configuration from CLI, environment, and files.
+`--n-samples` (default 100) controls how many rows are explained.
+
+## `autoxgb forecast DATA_PATH TIMESTAMP_COL TARGET`
+
+Uses `TemporalForecaster` with automatic lag, rolling, seasonal and holiday
+features. Options:
+
+- `--horizon` (default 7)
+- `--frequency`: `D`, `H`, `W` or `M`
+- `--steps`
+- `--output-dir` (default `forecasts`)
+
+## `autoxgb serve`
+
+Starts the Studio API. Options:
+
+- `--port`, `-p` (default 8000)
+- `--host` (default `127.0.0.1`; pass `0.0.0.0` to expose it)
+- `--data-dir`, `-d` (default `data`): holds the SQLite database, uploaded datasets and models
+- `--reload`
+
+The API has no authentication. See [studio-guide.md](studio-guide.md) and
+[SECURITY.md](../SECURITY.md).
+
+## `autoxgb mcp`
+
+Runs the MCP server. Options:
+
+- `--transport`, `-t`: `stdio` (default), `streamable-http` or `sse`
+- `--host` (default `127.0.0.1`)
+- `--port`, `-p` (default 8765)
+- `--home`: the workspace; defaults to `$AUTOXGB_HOME`, or `~/.autoxgb` if that is not set
+
+`autoxgb-mcp` is the same server as a standalone console script. See [mcp.md](mcp.md).
+
+## Environment variables
+
+| Variable | Used by | Meaning |
+| --- | --- | --- |
+| `AUTOXGB_PROGRESS_BAR` | `train`, Python API | `0` hides the Optuna progress bar |
+| `AUTOXGB_HOME` | `mcp` | Workspace for models and model cards (default `~/.autoxgb`) |
+| `AUTOXGB_ALLOWED_DIRS` | `mcp` | `os.pathsep`-separated directories the MCP tools may read data from |
+| `AUTOXGB_MCP_WORKERS` | `mcp` | Concurrent training jobs (default 1) |
+| `AUTOXGB_DATA_DIR` | `serve` | Set from `--data-dir`; the Studio API's storage root |
+| `AUTOXGB_CACHE` | `autoxgb.datasets` | Download cache (default `~/.cache/autoxgb`) |
+| `OMP_NUM_THREADS` | XGBoost | Cap OpenMP threads on shared machines |
