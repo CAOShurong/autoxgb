@@ -67,8 +67,8 @@ class TimeSeriesSplitter(BaseCrossValidator):
 
         # Calculate test size if not provided
         if self.test_size is None:
-            # Use roughly 1/(n_splits+1) of data for each test set
-            test_size = n_samples // (self.n_splits + 1)
+            # Use roughly 1/(n_splits+1) of the data (net of gaps) for each test set
+            test_size = (n_samples - self.gap * self.n_splits) // (self.n_splits + 1)
         else:
             test_size = self.test_size
 

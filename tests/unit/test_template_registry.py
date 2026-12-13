@@ -1,11 +1,9 @@
 """Unit tests for TemplateRegistry."""
 
-import numpy as np
 import pandas as pd
 import pytest
 
 from autoxgb.templates import get_registry
-from autoxgb.templates.base import DomainTemplate
 
 
 def test_registry_initialization():
@@ -54,7 +52,7 @@ def test_get_templates_by_use_case():
     registry = get_registry()
 
     # Get all templates first to see what's available
-    all_templates = [registry.get_template(name) for name in registry.list_templates()]
+    assert registry.list_templates()
 
     # Try a known use case
     credit_templates = registry.get_templates_by_use_case("credit_scoring")

@@ -2,16 +2,31 @@
 
 import pickle
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Union
 
 import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import LabelEncoder
 from xgboost import XGBClassifier, XGBRegressor
 
 from autoxgb.preprocessing.encoder import AutoEncoder
 from autoxgb.training.optimizer import HyperparameterOptimizer
 from autoxgb.validation.evaluator import ModelEvaluator
+from autoxgb.validation.splitter import TimeSeriesSplitter
+
+_SUMMARY_KEYS = {
+    "classification": ["accuracy", "precision", "recall", "f1_score", "roc_auc", "log_loss"],
+    "regression": ["rmse", "mae", "r2_score", "mape"],
+}
+
+
+def _fmt_time(value: Any) -> Any:
+    if isinstance(value, (pd.Timestamp, np.datetime64)):
+        return pd.Timestamp(value).isoformat()
+    if isinstance(value, np.generic):
+        return value.item()
+    return value
 
 # Import temporal components
 try:
@@ -26,12 +41,21 @@ class AutoXGBTrainer:
     """
     Automated XGBoost trainer with preprocessing and optimization.
 
-    This is the main interface for Stage 1 functionality.
+    With ``time_column`` set, validation is time-ordered end to end: rows are
+    sorted by time, the most recent ``test_size`` fraction becomes an
+    out-of-time holdout, and hyperparameters are tuned with expanding-window
+    walk-forward folds on the earlier data (preprocessing is re-fitted inside
+    every fold, so no statistics from the future leak into the past).
 
     Example:
         >>> trainer = AutoXGBTrainer(task='classification')
         >>> trainer.fit(X_train, y_train)
         >>> predictions = trainer.predict(X_test)
+
+        >>> # time-ordered data: walk-forward tuning + out-of-time holdout
+        >>> trainer = AutoXGBTrainer(task='classification', time_column='date', n_splits=5)
+        >>> trainer.fit(X, y)
+        >>> trainer.walk_forward_results['mean']
     """
 
     def __init__(
@@ -40,6 +64,9 @@ class AutoXGBTrainer:
         n_trials: int = 100,
         time_column: Optional[str] = None,
         random_seed: int = 42,
+        n_splits: int = 5,
+        gap: int = 0,
+        metric: Optional[str] = None,
         **kwargs: Any,
     ) -> None:
         """
@@ -48,14 +75,24 @@ class AutoXGBTrainer:
         Args:
             task: Task type - 'classification', 'regression', 'forecasting', or 'auto'
             n_trials: Number of Optuna optimization trials
-            time_column: Column name for time-series validation
+            time_column: Column that orders rows in time. When set (and present in X),
+                validation is walk-forward / out-of-time instead of a random split.
             random_seed: Random seed for reproducibility
-            **kwargs: Additional parameters passed to XGBoost
+            n_splits: Number of expanding-window folds used for walk-forward tuning
+            gap: Rows dropped between each train window and the following test
+                window (an embargo, e.g. to cover label horizons that overlap)
+            metric: Metric to optimise. Classification: 'f1_score' (default),
+                'roc_auc', 'accuracy', 'log_loss'. Regression: 'rmse' (default),
+                'mae', 'r2_score'.
+            **kwargs: Additional parameters (kept for backwards compatibility)
         """
         self.task = task
         self.n_trials = n_trials
         self.time_column = time_column
         self.random_seed = random_seed
+        self.n_splits = n_splits
+        self.gap = gap
+        self.metric = metric
         self.kwargs = kwargs
 
         self.model: Optional[Union[XGBClassifier, XGBRegressor]] = None
@@ -63,6 +100,13 @@ class AutoXGBTrainer:
         self.feature_names: Optional[list[str]] = None
         self.best_params: Optional[Dict[str, Any]] = None
         self.training_metrics: Optional[Dict[str, float]] = None
+        self.label_encoder: Optional[LabelEncoder] = None
+        self.classes_: Optional[np.ndarray] = None
+        self.walk_forward_results: Optional[Dict[str, Any]] = None
+        self.validation_info: Dict[str, Any] = {}
+        self.optimisation_metric: Optional[str] = None
+        # Held-out rows (raw features) kept in memory only, for SHAP after fit.
+        self.holdout_features_: Optional[pd.DataFrame] = None
 
         # Temporal forecasting components (Stage 5)
         self.temporal_forecaster: Optional[Any] = None
@@ -70,15 +114,57 @@ class AutoXGBTrainer:
 
     def _detect_task(self, y: Union[pd.Series, np.ndarray]) -> str:
         """Auto-detect task type from target variable."""
-        if isinstance(y, pd.Series):
-            y_vals = y.values
-        else:
-            y_vals = y
-
+        y_vals = y.values if isinstance(y, pd.Series) else np.asarray(y)
+        if y_vals.dtype == object or y_vals.dtype == bool:
+            return "classification"
         unique_vals = np.unique(y_vals)
         if len(unique_vals) <= 20 and np.all(y_vals == y_vals.astype(int)):
             return "classification"
         return "regression"
+
+    # ------------------------------------------------------------------ helpers
+
+    _MAXIMISE = {"f1_score", "roc_auc", "accuracy", "precision", "recall", "r2_score"}
+
+    def _score(self, task: str, metrics: Dict[str, float]) -> float:
+        """Turn a metrics dict into a value to maximise."""
+        name = self.optimisation_metric
+        value = metrics.get(name)
+        if value is None or (isinstance(value, float) and np.isnan(value)):
+            return float("-inf")
+        return float(value) if name in self._MAXIMISE else -float(value)
+
+    def _make_model(self, task: str, params: Dict[str, Any], n_classes: int):
+        params = dict(params)
+        if task == "classification":
+            if n_classes > 2:
+                params["objective"] = "multi:softprob"
+                params["eval_metric"] = "mlogloss"
+            return XGBClassifier(**params)
+        return XGBRegressor(**params)
+
+    def _evaluate(self, task: str, model, X_enc: pd.DataFrame, y_enc: np.ndarray) -> Dict[str, float]:
+        evaluator = ModelEvaluator(task=task)
+        y_pred = model.predict(X_enc)
+        if task == "classification":
+            proba = model.predict_proba(X_enc)
+            metrics = evaluator.evaluate(y_enc, y_pred, proba)
+            try:
+                from sklearn.metrics import log_loss
+
+                metrics["log_loss"] = float(
+                    log_loss(y_enc, proba, labels=list(range(proba.shape[1])))
+                )
+            except ValueError:
+                pass
+            return metrics
+        return evaluator.evaluate(y_enc, y_pred)
+
+    def validation_summary(self) -> Dict[str, Any]:
+        """Describe how the reported metrics were produced (for model cards / UIs)."""
+        return dict(self.validation_info)
+
+    # --------------------------------------------------------------------- fit
 
     def fit(
         self,
@@ -86,108 +172,228 @@ class AutoXGBTrainer:
         y: Union[pd.Series, np.ndarray],
         validation_data: Optional[tuple] = None,
         test_size: float = 0.2,
+        progress_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> "AutoXGBTrainer":
         """
         Fit the model with automated preprocessing and hyperparameter optimization.
 
         Args:
-            X: Training features
+            X: Training features. If ``time_column`` is set it must be a column of X;
+                it is used for ordering only and is not a model feature.
             y: Training target
-            validation_data: Optional (X_val, y_val) tuple
-            test_size: Fraction of data to use for validation if validation_data not provided
+            validation_data: Optional (X_val, y_val) tuple (disables walk-forward)
+            test_size: Fraction of rows held out (the most recent rows when
+                ``time_column`` is set, a random sample otherwise)
+            progress_callback: Called after every Optuna trial with a dict
+                ``{"trial", "n_trials", "best_value", "metric"}``
 
         Returns:
             self: Fitted trainer instance
         """
-        # Convert to DataFrame if needed
         if isinstance(X, np.ndarray):
             X = pd.DataFrame(X, columns=[f"feature_{i}" for i in range(X.shape[1])])
-
         if isinstance(y, np.ndarray):
             y = pd.Series(y, name="target")
+        X = X.reset_index(drop=True)
+        y = pd.Series(np.asarray(y), name=getattr(y, "name", "target"))
 
-        # Detect task type if auto
         task = self.task
         if task == "auto":
             task = self._detect_task(y)
             self.task = task
+        self.optimisation_metric = self.metric or ("f1_score" if task == "classification" else "rmse")
 
-        # Split data if validation set not provided
-        if validation_data is None:
-            X_train, X_val, y_train, y_val = train_test_split(
-                X, y, test_size=test_size, random_state=self.random_seed
-            )
+        # Encode class labels to 0..k-1 (XGBoost requirement); keep originals.
+        n_classes = 0
+        if task == "classification":
+            self.label_encoder = LabelEncoder().fit(y)
+            self.classes_ = self.label_encoder.classes_
+            n_classes = len(self.classes_)
+            y_enc = pd.Series(self.label_encoder.transform(y), name=y.name)
         else:
-            X_train, y_train = X, y
-            X_val, y_val = validation_data
+            y_enc = y.astype(float)
 
-        # Fit preprocessor
+        time_aware = (
+            validation_data is None
+            and self.time_column is not None
+            and self.time_column in X.columns
+        )
+        folds: List[tuple] = []
+
+        if time_aware:
+            t = X[self.time_column]
+            t_sorted = pd.to_datetime(t, errors="coerce") if t.dtype == object else t
+            if t_sorted.isna().any():
+                t_sorted = t
+            order = np.argsort(t_sorted.values, kind="stable")
+            X = X.iloc[order].reset_index(drop=True)
+            y_enc = y_enc.iloc[order].reset_index(drop=True)
+            times = t_sorted.iloc[order].reset_index(drop=True)
+            X_feat = X.drop(columns=[self.time_column])
+
+            n = len(X_feat)
+            n_test = max(1, int(round(n * test_size)))
+            train_end = n - n_test - self.gap
+            if train_end <= 0:
+                raise ValueError("Not enough rows for the requested test_size and gap")
+            X_train, y_train = X_feat.iloc[:train_end], y_enc.iloc[:train_end]
+            X_val, y_val = X_feat.iloc[n - n_test:], y_enc.iloc[n - n_test:]
+            folds = []
+            if self.n_splits >= 2:
+                fold_test = (len(X_train) - self.gap * self.n_splits) // (self.n_splits + 1)
+                if fold_test < 1:
+                    raise ValueError(
+                        f"Not enough rows ({len(X_train)}) for {self.n_splits} walk-forward "
+                        f"folds with gap={self.gap}"
+                    )
+                folds = list(
+                    TimeSeriesSplitter(
+                        n_splits=self.n_splits, test_size=fold_test, gap=self.gap
+                    ).split(X_train)
+                )
+            self.validation_info = {
+                "strategy": "walk_forward",
+                "description": (
+                    f"Time-ordered by `{self.time_column}`: {len(folds)} expanding-window "
+                    f"walk-forward folds for tuning, gap={self.gap} rows, then an "
+                    f"out-of-time holdout of the most recent {n_test} rows"
+                ),
+                "time_column": self.time_column,
+                "test_size": test_size,
+                "gap": self.gap,
+                "n_splits": len(folds),
+                "train_period": [_fmt_time(times.iloc[0]), _fmt_time(times.iloc[train_end - 1])],
+                "holdout_period": [_fmt_time(times.iloc[n - n_test]), _fmt_time(times.iloc[-1])],
+                "holdout_label": "out-of-time holdout",
+                "folds": [
+                    {
+                        "fold": i,
+                        "train_rows": int(len(tr)),
+                        "test_rows": int(len(te)),
+                        "train_end": _fmt_time(times.iloc[tr[-1]]),
+                        "test_start": _fmt_time(times.iloc[te[0]]),
+                        "test_end": _fmt_time(times.iloc[te[-1]]),
+                    }
+                    for i, (tr, te) in enumerate(folds)
+                ],
+            }
+        elif validation_data is None:
+            if self.time_column is not None and self.time_column in X.columns:
+                X = X.drop(columns=[self.time_column])
+            stratify = y_enc if task == "classification" and y_enc.value_counts().min() >= 2 else None
+            try:
+                X_train, X_val, y_train, y_val = train_test_split(
+                    X, y_enc, test_size=test_size, random_state=self.random_seed, stratify=stratify
+                )
+            except ValueError:
+                X_train, X_val, y_train, y_val = train_test_split(
+                    X, y_enc, test_size=test_size, random_state=self.random_seed
+                )
+            self.validation_info = {
+                "strategy": "random_holdout",
+                "description": f"Random {'stratified ' if stratify is not None else ''}holdout ({test_size:.0%})",
+                "test_size": test_size,
+                "holdout_label": "holdout",
+            }
+        else:
+            X_train, y_train = X, y_enc
+            X_val, y_val = validation_data
+            if isinstance(X_val, np.ndarray):
+                X_val = pd.DataFrame(X_val, columns=X_train.columns)
+            y_val = pd.Series(
+                self.label_encoder.transform(np.asarray(y_val))
+                if self.label_encoder is not None
+                else np.asarray(y_val, dtype=float)
+            )
+            self.validation_info = {
+                "strategy": "user_validation_set",
+                "description": "User-supplied validation set",
+                "holdout_label": "validation",
+            }
+
+        # Fit preprocessor on the training window only
         self.preprocessor = AutoEncoder()
         X_train_encoded = self.preprocessor.fit_transform(X_train, y_train)
         X_val_encoded = self.preprocessor.transform(X_val)
-
         self.feature_names = list(X_train_encoded.columns)
 
-        # Setup optimizer
+        # Pre-encode walk-forward folds once (preprocessor re-fitted per fold)
+        fold_data = []
+        for tr, te in folds:
+            enc = AutoEncoder()
+            Xtr = enc.fit_transform(X_train.iloc[tr], y_train.iloc[tr])
+            Xte = enc.transform(X_train.iloc[te])
+            fold_data.append((Xtr, y_train.iloc[tr], Xte, y_train.iloc[te]))
+
         optimizer = HyperparameterOptimizer(
             n_trials=self.n_trials,
             random_seed=self.random_seed,
             direction="maximize",
         )
 
-        # Define objective function for Optuna
         def objective(trial):
-            # Get suggested parameters
             params = optimizer.get_default_search_space(trial, task)
+            if fold_data:
+                scores = []
+                for Xtr, ytr, Xte, yte in fold_data:
+                    if task == "classification" and ytr.nunique() < 2:
+                        continue
+                    model = self._make_model(task, params, n_classes)
+                    model.fit(Xtr, ytr, verbose=False)
+                    scores.append(self._score(task, self._evaluate(task, model, Xte, yte.values)))
+                finite = [s for s in scores if np.isfinite(s)]
+                return float(np.mean(finite)) if finite else float("-inf")
+            model = self._make_model(task, params, n_classes)
+            model.fit(X_train_encoded, y_train, eval_set=[(X_val_encoded, y_val)], verbose=False)
+            return self._score(task, self._evaluate(task, model, X_val_encoded, y_val.values))
 
-            # Create model
-            if task == "classification":
-                model = XGBClassifier(**params)
-            else:
-                model = XGBRegressor(**params)
+        callbacks = []
+        if progress_callback is not None:
+            def _cb(study, trial):
+                try:
+                    best = study.best_value
+                except ValueError:
+                    best = None
+                progress_callback({
+                    "trial": trial.number + 1,
+                    "n_trials": self.n_trials,
+                    "best_value": best,
+                    "metric": self.optimisation_metric,
+                })
+            callbacks.append(_cb)
 
-            # Train model
-            model.fit(
-                X_train_encoded,
-                y_train,
-                eval_set=[(X_val_encoded, y_val)],
-                verbose=False,
-            )
-
-            # Evaluate on validation set
-            evaluator = ModelEvaluator(task=task)
-            if task == "classification":
-                y_pred = model.predict(X_val_encoded)
-                y_pred_proba = model.predict_proba(X_val_encoded)
-                metrics = evaluator.evaluate(y_val.values, y_pred, y_pred_proba)
-                # Return F1 score for classification
-                return metrics.get("f1_score", 0.0)
-            else:
-                y_pred = model.predict(X_val_encoded)
-                metrics = evaluator.evaluate(y_val.values, y_pred)
-                # Return negative RMSE for regression (to maximize)
-                return -metrics.get("rmse", float("inf"))
-
-        # Run optimization
-        self.best_params = optimizer.optimize(objective)
-
-        # Train final model with best parameters
+        best = optimizer.optimize(objective, callbacks=callbacks)
+        fixed = {"random_state": self.random_seed, "verbosity": 0}
         if task == "classification":
-            self.model = XGBClassifier(**self.best_params)
+            fixed.update({"objective": "binary:logistic", "eval_metric": "logloss"})
         else:
-            self.model = XGBRegressor(**self.best_params)
+            fixed.update({"objective": "reg:squarederror", "eval_metric": "rmse"})
+        self.best_params = {**fixed, **best}
 
+        # Walk-forward fold metrics for the chosen parameters
+        if fold_data:
+            fold_metrics = []
+            for i, (Xtr, ytr, Xte, yte) in enumerate(fold_data):
+                if task == "classification" and ytr.nunique() < 2:
+                    continue
+                model = self._make_model(task, self.best_params, n_classes)
+                model.fit(Xtr, ytr, verbose=False)
+                m = self._evaluate(task, model, Xte, yte.values)
+                fold_metrics.append({"fold": i, **{k: m[k] for k in _SUMMARY_KEYS[task] if k in m}})
+            if fold_metrics:
+                df_m = pd.DataFrame(fold_metrics).drop(columns=["fold"])
+                self.walk_forward_results = {
+                    "n_splits": len(fold_metrics),
+                    "folds": fold_metrics,
+                    "mean": {k: float(v) for k, v in df_m.mean().items()},
+                    "std": {k: float(v) for k, v in df_m.std(ddof=0).items()},
+                }
+
+        # Final model on the full training window, evaluated on the holdout
+        self.model = self._make_model(task, self.best_params, n_classes)
         self.model.fit(X_train_encoded, y_train)
-
-        # Evaluate final model
-        evaluator = ModelEvaluator(task=task)
-        y_pred = self.model.predict(X_val_encoded)
-
-        if task == "classification":
-            y_pred_proba = self.model.predict_proba(X_val_encoded)
-            self.training_metrics = evaluator.evaluate(y_val.values, y_pred, y_pred_proba)
-        else:
-            self.training_metrics = evaluator.evaluate(y_val.values, y_pred)
+        self.training_metrics = self._evaluate(task, self.model, X_val_encoded, y_val.values)
+        self.holdout_features_ = X_val
 
         return self
 
@@ -199,56 +405,35 @@ class AutoXGBTrainer:
             X: Features for prediction
 
         Returns:
-            predictions: Model predictions
+            predictions: Model predictions (original class labels for classification)
         """
+        X_encoded = self._encode(X)
+        predictions = self.model.predict(X_encoded)
+        if self.task == "classification" and self.label_encoder is not None:
+            predictions = self.label_encoder.inverse_transform(np.asarray(predictions).astype(int))
+        return predictions
+
+    def _encode(self, X: Union[pd.DataFrame, np.ndarray]) -> pd.DataFrame:
         if self.model is None:
             raise ValueError("Model not fitted. Call fit() first.")
-
         if self.preprocessor is None:
             raise ValueError("Preprocessor not fitted. Call fit() first.")
-
-        # Convert to DataFrame if needed
         if isinstance(X, np.ndarray):
             X = pd.DataFrame(X, columns=[f"feature_{i}" for i in range(X.shape[1])])
-
-        # Apply preprocessing
-        X_encoded = self.preprocessor.transform(X)
-
-        # Make predictions
-        predictions = self.model.predict(X_encoded)
-
-        return predictions
+        if self.time_column is not None and self.time_column in X.columns:
+            X = X.drop(columns=[self.time_column])
+        return self.preprocessor.transform(X)
 
     def predict_proba(self, X: Union[pd.DataFrame, np.ndarray]) -> np.ndarray:
         """
         Predict class probabilities (classification only).
 
-        Args:
-            X: Features for prediction
-
-        Returns:
-            probabilities: Class probabilities
+        Columns follow ``self.classes_``.
         """
         if self.task != "classification":
             raise ValueError("predict_proba only available for classification tasks")
-
-        if self.model is None:
-            raise ValueError("Model not fitted. Call fit() first.")
-
-        if self.preprocessor is None:
-            raise ValueError("Preprocessor not fitted. Call fit() first.")
-
-        # Convert to DataFrame if needed
-        if isinstance(X, np.ndarray):
-            X = pd.DataFrame(X, columns=[f"feature_{i}" for i in range(X.shape[1])])
-
-        # Apply preprocessing
-        X_encoded = self.preprocessor.transform(X)
-
-        # Get probabilities
-        probabilities = self.model.predict_proba(X_encoded)
-
-        return probabilities
+        X_encoded = self._encode(X)
+        return self.model.predict_proba(X_encoded)
 
     def fit_temporal(
         self,
@@ -405,6 +590,14 @@ class AutoXGBTrainer:
             "random_seed": self.random_seed,
             "temporal_forecaster": self.temporal_forecaster,
             "is_temporal": self.is_temporal,
+            "label_encoder": self.label_encoder,
+            "classes_": self.classes_,
+            "n_splits": self.n_splits,
+            "gap": self.gap,
+            "metric": self.metric,
+            "optimisation_metric": self.optimisation_metric,
+            "walk_forward_results": self.walk_forward_results,
+            "validation_info": self.validation_info,
         }
 
         with open(path, "wb") as f:
@@ -444,5 +637,13 @@ class AutoXGBTrainer:
         trainer.training_metrics = save_dict.get("training_metrics")
         trainer.temporal_forecaster = save_dict.get("temporal_forecaster")
         trainer.is_temporal = save_dict.get("is_temporal", False)
+        trainer.label_encoder = save_dict.get("label_encoder")
+        trainer.classes_ = save_dict.get("classes_")
+        trainer.n_splits = save_dict.get("n_splits", 5)
+        trainer.gap = save_dict.get("gap", 0)
+        trainer.metric = save_dict.get("metric")
+        trainer.optimisation_metric = save_dict.get("optimisation_metric")
+        trainer.walk_forward_results = save_dict.get("walk_forward_results")
+        trainer.validation_info = save_dict.get("validation_info") or {}
 
         return trainer

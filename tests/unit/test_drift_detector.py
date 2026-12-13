@@ -39,7 +39,7 @@ def test_no_drift_detection(sample_data):
     # Use same data - should detect no drift
     result = detector.detect_drift(new_data=sample_data)
 
-    assert result["overall_drift"] == False
+    assert not result["overall_drift"]
     assert result["drift_score"] < 0.2  # Less than 20% threshold
     assert len(result["drifted_features"]) == 0
 
@@ -55,7 +55,7 @@ def test_numerical_drift_detection(sample_data):
     result = detector.detect_drift(new_data=drifted_data)
 
     assert "numerical_1" in result["drifted_features"]
-    assert result["feature_drift"]["numerical_1"]["drift_detected"] == True
+    assert result["feature_drift"]["numerical_1"]["drift_detected"]
 
 
 def test_categorical_drift_detection(sample_data):
@@ -70,7 +70,7 @@ def test_categorical_drift_detection(sample_data):
     result = detector.detect_drift(new_data=drifted_data)
 
     assert "categorical_1" in result["drifted_features"]
-    assert result["feature_drift"]["categorical_1"]["drift_detected"] == True
+    assert result["feature_drift"]["categorical_1"]["drift_detected"]
 
 
 def test_wasserstein_method(sample_data):
@@ -118,7 +118,7 @@ def test_prediction_drift_detection(sample_data):
     )
 
     assert result["prediction_drift"] is not None
-    assert result["prediction_drift"]["drift_detected"] == True
+    assert result["prediction_drift"]["drift_detected"]
 
 
 def test_drift_history(sample_data):

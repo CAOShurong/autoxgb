@@ -1,6 +1,6 @@
 """Hyperparameter optimization using Optuna."""
 
-import logging
+import os
 from typing import Any, Callable, Dict, Optional
 
 import optuna
@@ -27,6 +27,7 @@ class HyperparameterOptimizer:
         n_jobs: int = 1,
         random_seed: int = 42,
         direction: str = "maximize",
+        show_progress_bar: Optional[bool] = None,
     ) -> None:
         """
         Initialize the optimizer.
@@ -43,6 +44,9 @@ class HyperparameterOptimizer:
         self.n_jobs = n_jobs
         self.random_seed = random_seed
         self.direction = direction
+        if show_progress_bar is None:
+            show_progress_bar = os.environ.get("AUTOXGB_PROGRESS_BAR", "1") != "0"
+        self.show_progress_bar = show_progress_bar
 
         self.study: Optional[optuna.Study] = None
         self.best_params: Optional[Dict[str, Any]] = None
@@ -52,6 +56,7 @@ class HyperparameterOptimizer:
         self,
         objective_fn: Callable[[optuna.Trial], float],
         study_name: Optional[str] = None,
+        callbacks: Optional[list] = None,
     ) -> Dict[str, Any]:
         """
         Run hyperparameter optimization.
@@ -77,7 +82,8 @@ class HyperparameterOptimizer:
             n_trials=self.n_trials,
             timeout=self.timeout,
             n_jobs=self.n_jobs,
-            show_progress_bar=True,
+            show_progress_bar=self.show_progress_bar,
+            callbacks=callbacks or None,
         )
 
         # Extract best results
@@ -146,7 +152,7 @@ class HyperparameterOptimizer:
                 plot_optimization_history,
                 plot_param_importances,
             )
-            import plotly.graph_objects as go
+            import plotly.graph_objects  # noqa: F401  (needed by optuna.visualization)
 
             # Create optimization history plot
             fig = plot_optimization_history(self.study)

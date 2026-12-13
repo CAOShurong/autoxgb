@@ -1,7 +1,6 @@
 """Logging utilities for AutoXGBoost."""
 
 import logging
-import sys
 from pathlib import Path
 from typing import Optional
 

@@ -5,8 +5,7 @@ This module defines the abstract interface that all storage backends must implem
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, BinaryIO, Union
-from pathlib import Path
+from typing import Any, Dict, List, Optional, Union
 from enum import Enum
 
 

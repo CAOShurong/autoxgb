@@ -1,6 +1,6 @@
 """Walk-forward validation for time-series models."""
 
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd

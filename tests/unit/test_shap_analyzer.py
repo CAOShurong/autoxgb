@@ -1,6 +1,5 @@
 """Unit tests for SHAPAnalyzer."""
 
-import numpy as np
 import pandas as pd
 import pytest
 from sklearn.datasets import make_classification

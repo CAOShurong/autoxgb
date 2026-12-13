@@ -2,7 +2,6 @@
 
 from typing import Any, Dict, List, Optional
 
-import numpy as np
 import pandas as pd
 from pydantic import BaseModel, Field
 
@@ -217,7 +216,6 @@ class SchemaValidator:
         numeric_types = {"int64", "int32", "float64", "float32", "int", "float"}
         string_types = {"object", "string", "str"}
         bool_types = {"bool", "boolean"}
-        datetime_types = {"datetime64", "datetime64[ns]", "datetime"}
 
         actual_lower = actual.lower()
         expected_lower = expected.lower()

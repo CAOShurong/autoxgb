@@ -9,7 +9,7 @@ This module provides comprehensive dataset analysis including:
 """
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, Optional, Union
 
 import numpy as np
 import pandas as pd
@@ -100,7 +100,7 @@ class DatasetDiagnostics:
         type_counts = self.data.dtypes.value_counts()
 
         numerical_cols = self.data.select_dtypes(include=[np.number]).columns.tolist()
-        categorical_cols = self.data.select_dtypes(include=["object", "category"]).columns.tolist()
+        categorical_cols = self.data.select_dtypes(include=["object", "category", "string"]).columns.tolist()
         datetime_cols = self.data.select_dtypes(include=["datetime64"]).columns.tolist()
 
         return {
@@ -158,7 +158,7 @@ class DatasetDiagnostics:
 
     def _analyze_categorical_features(self) -> Dict[str, Any]:
         """Analyze categorical feature distributions."""
-        categorical_cols = self.data.select_dtypes(include=["object", "category"]).columns
+        categorical_cols = self.data.select_dtypes(include=["object", "category", "string"]).columns
 
         if len(categorical_cols) == 0:
             return {}

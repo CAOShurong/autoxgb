@@ -5,7 +5,7 @@ Defines the structure for pipelines, steps, and execution runs.
 """
 
 from enum import Enum
-from typing import Any, Dict, List, Optional, Callable
+from typing import Any, Dict, List, Optional
 from dataclasses import dataclass, field
 from datetime import datetime
 import uuid

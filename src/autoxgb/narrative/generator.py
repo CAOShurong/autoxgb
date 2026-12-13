@@ -2,9 +2,8 @@
 
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, Optional, Union
 
-import pandas as pd
 
 
 class LLMNarrativeGenerator:
@@ -168,11 +167,11 @@ class LLMNarrativeGenerator:
         narrative += f"approximately {int(r2 * 100)}% of the variance in the target variable.\n\n"
 
         # Error metrics
-        narrative += f"### Error Analysis\n\n"
+        narrative += "### Error Analysis\n\n"
         narrative += f"- **Mean Absolute Error (MAE)**: {mae:.3f} - "
         narrative += f"On average, predictions deviate by {mae:.3f} units from actual values.\n"
         narrative += f"- **Root Mean Squared Error (RMSE)**: {rmse:.3f} - "
-        narrative += f"This metric penalizes larger errors more heavily.\n"
+        narrative += "This metric penalizes larger errors more heavily.\n"
 
         if mape > 0:
             narrative += f"- **Mean Absolute Percentage Error (MAPE)**: {mape:.1f}% - "
@@ -282,7 +281,7 @@ class LLMNarrativeGenerator:
             if len(drifted_features) > 10:
                 narrative += f"\n_...and {len(drifted_features) - 10} more features._\n"
 
-            narrative += f"\n### Recommended Actions\n\n"
+            narrative += "\n### Recommended Actions\n\n"
             narrative += f"The model {action}. Consider:\n\n"
             narrative += "1. Investigating the root cause of distribution changes\n"
             narrative += "2. Validating that input data quality remains high\n"

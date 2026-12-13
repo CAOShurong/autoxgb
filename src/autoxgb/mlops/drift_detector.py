@@ -53,7 +53,7 @@ class DriftDetector:
 
         # Detect column types
         self.numerical_cols = baseline_data.select_dtypes(include=[np.number]).columns.tolist()
-        self.categorical_cols = baseline_data.select_dtypes(include=["object", "category"]).columns.tolist()
+        self.categorical_cols = baseline_data.select_dtypes(include=["object", "category", "string"]).columns.tolist()
 
         self.drift_history: List[Dict[str, Any]] = []
 

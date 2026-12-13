@@ -4,7 +4,6 @@ This module provides a natural language interface to AutoXGBoost operations,
 allowing users to train models, generate forecasts, and analyze results through conversation.
 """
 
-import json
 import re
 from dataclasses import dataclass
 from enum import Enum
@@ -310,7 +309,7 @@ class ConversationalAssistant:
         """Handle model training request."""
         task = parameters.get('task', 'auto')
 
-        if not self.context.dataset is None:
+        if self.context.dataset is not None:
             dataset_info = f"I see you have a dataset loaded with {len(self.context.dataset)} rows and {len(self.context.dataset.columns)} columns."
         else:
             dataset_info = "No dataset loaded yet."
@@ -439,7 +438,7 @@ class ConversationalAssistant:
             }
 
         df = self.context.dataset
-        message = f"**Dataset Summary**\n\n"
+        message = "**Dataset Summary**\n\n"
         message += f"- Rows: {len(df):,}\n"
         message += f"- Columns: {len(df.columns)}\n"
         message += f"- Memory: {df.memory_usage(deep=True).sum() / 1024 / 1024:.2f} MB\n\n"

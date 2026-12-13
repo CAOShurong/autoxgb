@@ -1,6 +1,6 @@
 """Automated encoding for categorical and numerical features."""
 
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -61,7 +61,12 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
         self.numerical_cols_ = []
 
         for col in X.columns:
-            if X[col].dtype == "object" or isinstance(X[col].dtype, pd.CategoricalDtype):
+            dtype = X[col].dtype
+            if (
+                pd.api.types.is_object_dtype(dtype)
+                or pd.api.types.is_string_dtype(dtype)
+                or isinstance(dtype, pd.CategoricalDtype)
+            ):
                 self.categorical_cols_.append(col)
             elif X[col].dtype in ["int64", "int32", "float64", "float32"]:
                 # Check if it's actually categorical (small number of unique values)
@@ -182,7 +187,7 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
         if self.handle_missing:
             for col in self.categorical_cols_ + self.numerical_cols_:
                 if col in self.imputers_ and col in X.columns:
-                    X[col] = self.imputers_[col].transform(X[[col]])
+                    X[col] = np.asarray(self.imputers_[col].transform(X[[col]])).ravel()
 
         # Transform categorical columns
         for col in self.categorical_cols_:
@@ -208,11 +213,9 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
                 result_parts.append(pd.DataFrame({col: encoded}, index=X.index))
             elif encoder_info["type"] == "label":
                 # Handle unseen labels
-                encoded = X[col].astype(str).map(
-                    lambda x: encoder_info["encoder"].transform([x])[0]
-                    if x in encoder_info["encoder"].classes_
-                    else -1
-                )
+                classes = encoder_info["encoder"].classes_
+                mapping = {c: i for i, c in enumerate(classes)}
+                encoded = X[col].astype(str).map(mapping).fillna(-1).astype(int)
                 result_parts.append(pd.DataFrame({col: encoded}, index=X.index))
 
         # Transform numerical columns

@@ -5,7 +5,7 @@ or sensitive groups, calculating fairness metrics, and generating bias reports.
 """
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, Union
 
 import numpy as np
 import pandas as pd

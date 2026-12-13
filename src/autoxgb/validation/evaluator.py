@@ -1,9 +1,8 @@
 """Model evaluation and metrics calculation."""
 
-from typing import Any, Dict, Optional
+from typing import Dict, Optional
 
 import numpy as np
-import pandas as pd
 from sklearn.metrics import (
     accuracy_score,
     confusion_matrix,

@@ -138,11 +138,11 @@ class SuggestionsEngine:
                             type=SuggestionType.DATA_QUALITY,
                             priority=Priority.MEDIUM,
                             title=f"'{col}' should be numeric",
-                            description=f"Column stored as text but contains numeric values",
+                            description="Column stored as text but contains numeric values",
                             impact="Convert to numeric for better model performance",
                             parameters={'column': col}
                         ))
-                except:
+                except Exception:
                     pass
 
     def _check_temporal_features(self, df: pd.DataFrame):
@@ -162,7 +162,7 @@ class SuggestionsEngine:
                         impact="Add lag features, rolling statistics, seasonality indicators",
                         parameters={'column': col, 'feature_types': ['lag', 'rolling', 'calendar']}
                     ))
-                except:
+                except Exception:
                     pass
 
     def _check_categorical_encoding(self, df: pd.DataFrame):
@@ -269,7 +269,7 @@ class SuggestionsEngine:
                     type=SuggestionType.FEATURE_ENGINEERING,
                     priority=Priority.LOW,
                     title=f"{len(high_corr)} highly correlated feature pairs",
-                    description=f"Features with correlation > 0.9 detected",
+                    description="Features with correlation > 0.9 detected",
                     impact="Consider removing redundant features to reduce multicollinearity",
                     parameters={'pairs': high_corr}
                 ))

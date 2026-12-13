@@ -7,7 +7,9 @@ def test_version():
     """Test that version is defined."""
     assert hasattr(autoxgb, '__version__')
     assert isinstance(autoxgb.__version__, str)
-    assert autoxgb.__version__ == "0.1.0"
+    from importlib.metadata import version
+
+    assert autoxgb.__version__ == version("autoxgb")
 
 
 def test_imports():

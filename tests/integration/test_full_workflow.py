@@ -3,7 +3,7 @@
 import numpy as np
 import pandas as pd
 import pytest
-from sklearn.datasets import make_classification, make_regression
+from sklearn.datasets import make_classification
 
 from autoxgb import AutoXGBTrainer
 from autoxgb.validation.splitter import TimeSeriesSplitter

@@ -8,7 +8,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
-import pandas as pd
 
 
 class ModelCardGenerator:
@@ -312,9 +311,14 @@ class ModelCardGenerator:
         sections = ["## Performance Metrics\n"]
 
         for dataset, metrics in self.performance_metrics.items():
-            sections.append(f"### {dataset.capitalize()} Set\n")
+            title = dataset[:1].upper() + dataset[1:]
+            if dataset.lower() in ("validation", "train", "training", "test", "holdout"):
+                title += " Set"
+            sections.append(f"### {title}\n")
             for metric, value in metrics.items():
-                if isinstance(value, float):
+                if isinstance(value, float) and value.is_integer() and abs(value) >= 1:
+                    sections.append(f"- **{metric}:** {int(value):,}")
+                elif isinstance(value, float):
                     sections.append(f"- **{metric}:** {value:.4f}")
                 else:
                     sections.append(f"- **{metric}:** {value}")

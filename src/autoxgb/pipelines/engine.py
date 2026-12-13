@@ -365,7 +365,7 @@ class PipelineEngine:
 
         # Encode categorical columns
         if config.get("encode_categorical", True):
-            categorical_cols = df.select_dtypes(include=["object", "category"]).columns
+            categorical_cols = df.select_dtypes(include=["object", "category", "string"]).columns
             for col in categorical_cols:
                 if col != config.get("target_column"):
                     # Label encoding for high cardinality, one-hot for low
@@ -524,8 +524,6 @@ class PipelineEngine:
     def _handle_explain(self, step: PipelineStep, context: Dict[str, Any]) -> Any:
         """Generate model explanations."""
         trainer = context.get("trainer")
-        X_test = context.get("X_test")
-
         if trainer is None:
             raise ValueError("No trained model")
 

@@ -6,10 +6,8 @@ Start control plane: fastworker control-plane --task-modules autoxgb.workers.tas
 """
 
 import pandas as pd
-import numpy as np
 from pathlib import Path
 from typing import Optional, Dict, Any
-import json
 
 from fastworker import task
 from autoxgb import AutoXGBTrainer

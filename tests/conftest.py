@@ -1,9 +1,13 @@
 """Pytest configuration and shared fixtures."""
 
+import os
+
+# Keep XGBoost/OpenMP from oversubscribing CPUs on shared CI runners.
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+
 import numpy as np
 import pandas as pd
 import pytest
-from pathlib import Path
 
 
 @pytest.fixture

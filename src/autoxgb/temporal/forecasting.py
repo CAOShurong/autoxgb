@@ -110,7 +110,17 @@ class TemporalForecaster:
             self.feature_cols_.extend(self.exog_cols_)
 
         # Prepare training data (remove rows with NaN from lagging)
-        X = data_engineered[self.feature_cols_].dropna()
+        X_all = data_engineered[self.feature_cols_]
+        X = X_all.dropna()
+        if len(X) < max(10, len(X_all) // 2):
+            # Short series: long lags / rolling windows are undefined for most rows.
+            # Keep only features that exist for at least 80% of the series.
+            self.feature_cols_ = [c for c in self.feature_cols_ if X_all[c].notna().mean() >= 0.8]
+            X = X_all[self.feature_cols_].dropna()
+        if len(X) == 0 or not self.feature_cols_:
+            raise ValueError(
+                f"Series too short ({len(data)} rows) to build temporal features"
+            )
         y = data_engineered.loc[X.index, target_col]
 
         # Convert object dtypes to numeric (e.g., Python bool to int)
@@ -119,7 +129,7 @@ class TemporalForecaster:
                 # Try to convert to bool then to int
                 try:
                     X[col] = X[col].astype(bool).astype(int)
-                except:
+                except Exception:
                     # If that fails, try direct numeric conversion
                     X[col] = pd.to_numeric(X[col], errors='coerce').fillna(0)
 
@@ -134,7 +144,7 @@ class TemporalForecaster:
         # Fit quantile models for prediction intervals
         self.model_lower = XGBRegressor(
             n_estimators=self.n_estimators,
-            objective=f"reg:quantileerror",
+            objective="reg:quantileerror",
             quantile_alpha=self.quantiles[0],
             **self.xgb_params,
         )
@@ -142,7 +152,7 @@ class TemporalForecaster:
 
         self.model_upper = XGBRegressor(
             n_estimators=self.n_estimators,
-            objective=f"reg:quantileerror",
+            objective="reg:quantileerror",
             quantile_alpha=self.quantiles[1],
             **self.xgb_params,
         )
