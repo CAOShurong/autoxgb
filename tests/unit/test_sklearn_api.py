@@ -1,0 +1,49 @@
+"""scikit-learn estimator compatibility."""
+
+import numpy as np
+import pandas as pd
+from sklearn.base import clone
+from sklearn.model_selection import TimeSeriesSplit, cross_val_score
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import FunctionTransformer
+
+from autoxgb.sklearn import AutoXGBClassifier, AutoXGBRegressor
+
+
+def _data(n=240, seed=0):
+    rng = np.random.default_rng(seed)
+    X = pd.DataFrame({"a": rng.normal(size=n), "b": rng.normal(size=n)})
+    y = (X["a"] + 0.3 * rng.normal(size=n) > 0).astype(int)
+    return X, y
+
+
+def test_clone_and_params():
+    clf = AutoXGBClassifier(n_trials=3, metric="roc_auc")
+    c2 = clone(clf)
+    assert c2.get_params()["n_trials"] == 3
+    assert c2.get_params()["metric"] == "roc_auc"
+
+
+def test_classifier_in_pipeline_and_cv():
+    X, y = _data()
+    pipe = make_pipeline(FunctionTransformer(lambda d: d.assign(ab=d.a * d.b)), AutoXGBClassifier(n_trials=2))
+    scores = cross_val_score(pipe, X, y, cv=TimeSeriesSplit(n_splits=3), scoring="roc_auc")
+    assert scores.shape == (3,)
+    assert np.all((scores >= 0) & (scores <= 1))
+
+
+def test_classifier_numpy_input():
+    X, y = _data()
+    clf = AutoXGBClassifier(n_trials=2).fit(X.values, y.values)
+    proba = clf.predict_proba(X.values)
+    assert proba.shape == (len(X), 2)
+    assert list(clf.classes_) == [0, 1]
+    assert 0.0 <= clf.score(X.values, y.values) <= 1.0
+
+
+def test_regressor():
+    X, _ = _data()
+    y = 3 * X["a"] - X["b"]
+    reg = AutoXGBRegressor(n_trials=2).fit(X, y)
+    assert reg.score(X, y) > 0.5
+    assert reg.booster_ is not None
