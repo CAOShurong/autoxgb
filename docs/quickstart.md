@@ -8,7 +8,8 @@ be close but may not match exactly across platforms and library versions.
 
 AutoXGBoost will be published on PyPI as `autoxgboost` (the name `autoxgb`
 there belongs to an unrelated project; do not install both, see the README).
-Until the first release, install from source:
+It is **not published yet**, so `pip install autoxgboost` will not work until
+the first release. Install from source:
 
 ```bash
 git clone https://github.com/esploro-group/autoxgb.git

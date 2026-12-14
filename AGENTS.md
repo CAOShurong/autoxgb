@@ -18,7 +18,7 @@ uv sync --all-extras                              # core, dev tools, MLflow/ONNX
 uv run ruff check src tests examples scripts      # lint
 uv run black --check src tests examples scripts   # format check (black src tests examples scripts to fix)
 uv run mypy src                                   # type-check
-OMP_NUM_THREADS=1 uv run pytest -q                # full suite: 375 tests, about 7 minutes on one core
+OMP_NUM_THREADS=1 uv run pytest -q                # full suite: 395 tests, about 7 minutes on one core
 uv run pytest tests/unit/test_time_series_splitter.py -q   # one file
 uv run pytest -m "not slow" -q                    # skip long training tests
 uv build && uvx twine check --strict dist/*       # package build, as in the `package` CI job

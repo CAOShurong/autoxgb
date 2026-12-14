@@ -24,9 +24,11 @@
 </p>
 
 Most AutoML tools score models on a random split. On market, credit and fraud
-data, that lets a model learn from the future it is then scored on, and the
-reported accuracy turns into a backtest artefact. AutoXGBoost is opinionated
-about this. Give it a time column and every step runs in time order:
+data, that lets a model learn from the future it is then scored on: a model
+tuned on a shuffled 2015-2024 sample has already seen 2024 when it is "tested"
+on 2023. The reported accuracy is then a backtest artefact, and it falls
+apart in production. AutoXGBoost is opinionated about this. Give it a time
+column and every step runs in time order:
 
 - preprocessing is fitted per fold, on past rows only;
 - Optuna tunes on expanding-window folds, with an embargo gap;
@@ -35,10 +37,24 @@ about this. Give it a time column and every step runs in time order:
 The result comes with what a model reviewer will ask for: per-fold metrics,
 SHAP explanations and a model card.
 
+**Status: alpha (0.5.0, not yet on PyPI).** The validation core, CLI, Python
+and scikit-learn APIs, and MCP server are tested in CI (about 400 tests) and
+are what we would point a new user at. Other parts are rougher: the domain
+templates define settings that training does not use yet
+([#12](https://github.com/esploro-group/autoxgb/issues/12)), the Studio is a
+single-user local tool with leftover endpoints
+([#14](https://github.com/esploro-group/autoxgb/issues/14)), and walk-forward
+fold scores are tuning scores, so they are optimistic
+([#15](https://github.com/esploro-group/autoxgb/issues/15)). Expect breaking
+changes before 1.0. See [Roadmap](#roadmap).
+
 ## Quickstart (about a minute)
 
+AutoXGBoost is not on PyPI yet (the first release will be published as
+`autoxgboost`), so install it from GitHub. You need Python 3.12 or later.
+
 ```bash
-pip install "autoxgboost @ git+https://github.com/esploro-group/autoxgb.git"   # Python 3.12+
+pip install "autoxgboost @ git+https://github.com/esploro-group/autoxgb.git"
 
 # public data: UCI "Default of Credit Card Clients" (30,000 rows, CC BY 4.0), downloaded at runtime
 python -c "from autoxgb.datasets import fetch_credit_default; fetch_credit_default().to_csv('credit.csv', index=False)"
@@ -47,7 +63,7 @@ autoxgb train credit.csv default --n-trials 10 --metric roc_auc
 autoxgb explain autoxgb_output/model.pkl credit.csv --n-samples 200
 ```
 
-After installation, the three commands took under a minute on one CPU core
+After installation, the three commands take about a minute on one CPU core
 (`OMP_NUM_THREADS=1`). The runs used all 23 features and 10 Optuna trials.
 The trials were tuned on an inner split of the training rows. On the
 untouched, stratified 20% holdout, ROC AUC was **0.7717** with the versions
@@ -56,17 +72,34 @@ fresh `pip install` that resolved newer libraries. Expect small differences
 across library versions and platforms. `explain` writes SHAP plots and
 `feature_importance.csv` to `explanations/`.
 
-From Python, with a time column:
+> [!TIP]
+> On a shared or busy machine, set `OMP_NUM_THREADS=1` (or another small
+> number) before training. XGBoost starts one OpenMP thread per core by
+> default, and when the cores are already busy even a 20-row training run can
+> take minutes instead of seconds.
+
+From Python, with a time column (synthetic data, runs in a few seconds):
 
 ```python
+import numpy as np
+import pandas as pd
 from autoxgb import AutoXGBTrainer
 
+rng = np.random.default_rng(0)
+n = 1000
+X = pd.DataFrame({
+    "date": pd.date_range("2022-01-01", periods=n, freq="D"),
+    "x1": rng.normal(size=n),
+    "x2": rng.normal(size=n),
+})
+y = pd.Series((X["x1"] + rng.normal(size=n) > 0).astype(int), name="target")
+
 trainer = AutoXGBTrainer(task="classification", time_column="date", n_splits=5, gap=5,
-                         metric="roc_auc", n_trials=30)
-trainer.fit(X, y)                   # X includes "date"; it orders the rows and is not a feature
-trainer.walk_forward_results        # per-fold metrics, mean and sd
-trainer.validation_info             # train/holdout periods and fold boundaries
-trainer.training_metrics            # out-of-time holdout metrics
+                         metric="roc_auc", n_trials=10, random_seed=0)
+trainer.fit(X, y)                    # "date" orders the rows and is not a feature
+print(trainer.validation_info["description"])   # folds, gap and holdout size
+print(trainer.walk_forward_results["mean"])     # mean per-fold (tuning) metrics
+print(trainer.training_metrics["roc_auc"])      # out-of-time holdout, scored once
 ```
 
 Runnable versions of everything on this page are in [examples/](examples/) and
@@ -74,8 +107,10 @@ Runnable versions of everything on this page are in [examples/](examples/) and
 
 ## Installation
 
-AutoXGBoost will be published on PyPI as **`autoxgboost`**. Until the first
-release, install from GitHub as above, or work from a clone:
+AutoXGBoost will be published on PyPI as **`autoxgboost`**, but **it is not
+published yet**: `pip install autoxgboost` will not find it until the first
+release ([#10](https://github.com/esploro-group/autoxgb/issues/10)). Until
+then, install from GitHub as above, or work from a clone:
 
 ```bash
 git clone https://github.com/esploro-group/autoxgb.git && cd autoxgb
@@ -246,10 +281,17 @@ column, and watch the Optuna trials. Then read the fold table, SHAP values and
 the model card. Saved models can be activated, downloaded and test-scored from
 JSON rows.
 
+From a clone, with [uv](https://docs.astral.sh/uv/) and Node 22:
+
 ```bash
 uv run autoxgb serve --port 8000                                   # API, binds 127.0.0.1
 cd studio-ui/dashboard && npm ci && npm run dev                    # http://localhost:3000
 ```
+
+The API has no authentication. It accepts browser requests only from the
+Studio's own origin (`http://localhost:3000`); if you serve the UI from
+somewhere else, allow it with `autoxgb serve --cors-origin <origin>`. See the
+[Studio guide](docs/studio-guide.md).
 
 <table>
   <tr>
@@ -296,12 +338,41 @@ See [docs/architecture.md](docs/architecture.md).
 - [Roadmap](docs/roadmap.md)
 - [Changelog](CHANGELOG.md)
 
-## Contributing and security
+## Roadmap
 
-Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup,
-tests and lint, and for the ground rules for finance-facing code: no
-look-ahead, no invented numbers, no advice framing. This project follows the
-[Code of Conduct](CODE_OF_CONDUCT.md).
+Planned work is grouped into milestones and tracked on the
+[board](https://github.com/orgs/esploro-group/projects/1). See
+[docs/roadmap.md](docs/roadmap.md) for the direction in prose.
+
+## Contributing
+
+Contributions are welcome, from code to a review of the model card by someone
+who works in model risk.
+
+1. Pick an issue. [Good first issues](https://github.com/esploro-group/autoxgb/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
+   are small and self-contained; [`roadmap`](https://github.com/esploro-group/autoxgb/issues?q=is%3Aissue+is%3Aopen+label%3Aroadmap)
+   issues are larger pieces to own end to end; `domain-review` and `research`
+   issues need finance or statistics knowledge more than code. Everything is
+   on the [board](https://github.com/orgs/esploro-group/projects/1).
+2. Comment on the issue to claim it.
+3. Set up and run the checks (about 7 minutes for the full suite):
+
+   ```bash
+   git clone https://github.com/esploro-group/autoxgb.git && cd autoxgb
+   uv sync --all-extras
+   OMP_NUM_THREADS=1 uv run pytest -q
+   uv run ruff check src tests examples scripts && uv run black --check src tests examples scripts && uv run mypy src
+   ```
+
+4. Open a pull request that links the issue with `Fixes #N`. Draft PRs are
+   fine if you want early feedback.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the details and the ground rules for
+finance-facing code: no look-ahead, no invented numbers, no advice framing.
+[AGENTS.md](AGENTS.md) lists the layout, commands and conventions in one place.
+This project follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Security
 
 Please report vulnerabilities privately to **hello@esploro.group**, not in
 public issues. See [SECURITY.md](SECURITY.md). Note that `model.pkl` files are
