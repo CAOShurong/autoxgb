@@ -107,16 +107,13 @@ class HyperparameterOptimizer:
             # Tree structure
             "max_depth": trial.suggest_int("max_depth", 3, 10),
             "min_child_weight": trial.suggest_int("min_child_weight", 1, 7),
-
             # Learning parameters
             "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.3, log=True),
             "n_estimators": trial.suggest_int("n_estimators", 50, 500),
-
             # Sampling
             "subsample": trial.suggest_float("subsample", 0.6, 1.0),
             "colsample_bytree": trial.suggest_float("colsample_bytree", 0.6, 1.0),
             "colsample_bylevel": trial.suggest_float("colsample_bylevel", 0.6, 1.0),
-
             # Regularization
             "gamma": trial.suggest_float("gamma", 0.0, 5.0),
             "reg_alpha": trial.suggest_float("reg_alpha", 0.0, 1.0),

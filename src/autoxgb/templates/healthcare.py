@@ -1,5 +1,7 @@
 """Healthcare domain templates."""
 
+from typing import Any
+
 import numpy as np
 import pandas as pd
 
@@ -161,7 +163,7 @@ class HealthcareTemplate(DomainTemplate):
     def _run_compliance_check(
         self,
         check_name: str,
-        model: any,
+        model: Any,
         data: pd.DataFrame,
     ) -> dict:
         """Run healthcare-specific compliance checks.
@@ -354,7 +356,7 @@ class ReadmissionPredictionTemplate(DomainTemplate):
     def _run_compliance_check(
         self,
         check_name: str,
-        model: any,
+        model: Any,
         data: pd.DataFrame,
     ) -> dict:
         """Run readmission-specific compliance checks.

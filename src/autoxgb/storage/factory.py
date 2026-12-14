@@ -109,7 +109,9 @@ def _config_from_env() -> StorageConfig:
         config.endpoint_url = os.environ.get("AUTOXGB_S3_ENDPOINT")
 
         aws_key = os.environ.get("AUTOXGB_AWS_ACCESS_KEY_ID") or os.environ.get("AWS_ACCESS_KEY_ID")
-        aws_secret = os.environ.get("AUTOXGB_AWS_SECRET_ACCESS_KEY") or os.environ.get("AWS_SECRET_ACCESS_KEY")
+        aws_secret = os.environ.get("AUTOXGB_AWS_SECRET_ACCESS_KEY") or os.environ.get(
+            "AWS_SECRET_ACCESS_KEY"
+        )
 
         if aws_key and aws_secret:
             config.credentials = {
@@ -139,11 +141,10 @@ def _create_storage(config: StorageConfig) -> StorageBackend:
     elif config.storage_type == StorageType.S3:
         try:
             from .s3 import S3Storage
+
             return S3Storage(config)
         except ImportError:
-            raise ImportError(
-                "S3 storage requires boto3. Install with: pip install boto3"
-            )
+            raise ImportError("S3 storage requires boto3. Install with: pip install boto3")
 
     else:
         raise ValueError(f"Unsupported storage type: {config.storage_type}")

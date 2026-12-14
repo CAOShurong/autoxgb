@@ -1,7 +1,7 @@
 """Template registry for managing domain templates."""
 
 from pathlib import Path
-from typing import Dict, List, Optional, Type
+from typing import Any, Dict, List, Optional, Type
 
 import pandas as pd
 
@@ -26,7 +26,7 @@ class TemplateRegistry:
             template_class: Template class to register
         """
         # Instantiate to get metadata
-        instance = template_class()
+        instance = template_class()  # type: ignore[call-arg]  # concrete templates take no init args
         template_name = instance.template_name
 
         self._templates[template_name] = template_class
@@ -125,7 +125,7 @@ class TemplateRegistry:
         data: pd.DataFrame,
         domain: Optional[str] = None,
         use_case: Optional[str] = None,
-    ) -> List[Dict[str, any]]:
+    ) -> List[Dict[str, Any]]:
         """Recommend templates based on data and requirements.
 
         Args:
@@ -155,9 +155,7 @@ class TemplateRegistry:
             if total_features == 0:
                 match_score = 0.0
             else:
-                missing = len(validation["missing_required"]) + len(
-                    validation["missing_optional"]
-                )
+                missing = len(validation["missing_required"]) + len(validation["missing_optional"])
                 match_score = (total_features - missing) / total_features
 
             recommendations.append(
@@ -190,7 +188,7 @@ This catalog lists all available domain-specific templates in AutoXGBoost.
 """
 
         # Group by domain
-        domains = {}
+        domains: Dict[str, List[DomainTemplate]] = {}
         for template in self._instances.values():
             if template.domain not in domains:
                 domains[template.domain] = []

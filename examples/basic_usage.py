@@ -14,9 +14,9 @@ from autoxgb import AutoXGBTrainer
 
 def example_classification():
     """Example: Binary classification with automated pipeline."""
-    print("\n" + "="*60)
+    print("\n" + "=" * 60)
     print("CLASSIFICATION EXAMPLE")
-    print("="*60)
+    print("=" * 60)
 
     # Generate sample data
     X, y = make_classification(
@@ -58,13 +58,15 @@ def example_classification():
     # Make predictions
     predictions = trainer.predict(X_test)
     probabilities = trainer.predict_proba(X_test)
+    print(f"First test row: P(class 1) = {probabilities[0, 1]:.3f}")
 
     # Evaluate
     from sklearn.metrics import accuracy_score, f1_score
+
     accuracy = accuracy_score(y_test, predictions)
     f1 = f1_score(y_test, predictions)
 
-    print(f"\n📊 Test Set Performance:")
+    print("\n📊 Test Set Performance:")
     print(f"  Accuracy: {accuracy:.4f}")
     print(f"  F1 Score: {f1:.4f}")
 
@@ -75,9 +77,9 @@ def example_classification():
 
 def example_regression():
     """Example: Regression with automated pipeline."""
-    print("\n" + "="*60)
+    print("\n" + "=" * 60)
     print("REGRESSION EXAMPLE")
-    print("="*60)
+    print("=" * 60)
 
     # Generate sample data
     X, y = make_regression(
@@ -121,12 +123,13 @@ def example_regression():
 
     # Evaluate
     from sklearn.metrics import mean_squared_error, r2_score, mean_absolute_error
+
     mse = mean_squared_error(y_test, predictions)
     rmse = np.sqrt(mse)
     r2 = r2_score(y_test, predictions)
     mae = mean_absolute_error(y_test, predictions)
 
-    print(f"\n📊 Test Set Performance:")
+    print("\n📊 Test Set Performance:")
     print(f"  MAE:  {mae:.4f}")
     print(f"  RMSE: {rmse:.4f}")
     print(f"  R²:   {r2:.4f}")
@@ -138,9 +141,9 @@ def example_regression():
 
 def example_timeseries():
     """Example: Time-series forecasting (basic)."""
-    print("\n" + "="*60)
+    print("\n" + "=" * 60)
     print("TIME-SERIES EXAMPLE (Basic)")
-    print("="*60)
+    print("=" * 60)
 
     # Generate time-series data
     np.random.seed(42)
@@ -154,16 +157,18 @@ def example_timeseries():
     seasonality = 5 * np.sin(2 * np.pi * np.arange(n_samples) / 7)
     noise = np.random.randn(n_samples) * 0.5
 
-    df = pd.DataFrame({
-        "day_of_week": day_of_week,
-        "month": month,
-        "feature_1": np.random.randn(n_samples),
-        "feature_2": np.random.randn(n_samples),
-        "target": trend + seasonality + noise,
-    })
+    df = pd.DataFrame(
+        {
+            "day_of_week": day_of_week,
+            "month": month,
+            "feature_1": np.random.randn(n_samples),
+            "feature_2": np.random.randn(n_samples),
+            "target": trend + seasonality + noise,
+        }
+    )
 
     print(f"\nTotal samples: {len(df)}")
-    print(f"Using engineered temporal features (day_of_week, month)")
+    print("Using engineered temporal features (day_of_week, month)")
 
     # Split chronologically (train on first 80%, test on last 20%)
     split_idx = int(len(df) * 0.8)
@@ -192,10 +197,11 @@ def example_timeseries():
 
     # Evaluate
     from sklearn.metrics import mean_squared_error, r2_score
+
     rmse = np.sqrt(mean_squared_error(y_test, predictions))
     r2 = r2_score(y_test, predictions)
 
-    print(f"\n📊 Forecast Performance:")
+    print("\n📊 Forecast Performance:")
     print(f"  RMSE: {rmse:.4f}")
     print(f"  R²:   {r2:.4f}")
 
@@ -206,9 +212,9 @@ def example_timeseries():
 
 
 if __name__ == "__main__":
-    print("\n" + "="*60)
+    print("\n" + "=" * 60)
     print("AutoXGBoost - Stage 1 Working Examples")
-    print("="*60)
+    print("=" * 60)
     print("\nThis demonstrates the core Stage 1 functionality:")
     print("  ✓ Automated preprocessing")
     print("  ✓ Hyperparameter optimization")
@@ -220,8 +226,8 @@ if __name__ == "__main__":
     example_regression()
     example_timeseries()
 
-    print("\n" + "="*60)
+    print("\n" + "=" * 60)
     print("✨ All examples completed successfully!")
-    print("="*60)
+    print("=" * 60)
     print("\nNext: Try running the tests with 'pytest'")
     print("Or explore the CLI with 'autoxgb --help'")

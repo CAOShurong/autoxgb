@@ -179,10 +179,35 @@ ignore = [
 
 [tool.mypy]
 python_version = "3.12"
-warn_return_any = true
 warn_unused_configs = true
-disallow_untyped_defs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+check_untyped_defs = true
 plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+# Third-party libraries without type information (no py.typed / stubs), plus
+# optional extras that may not be installed.
+module = [
+    "sklearn.*",
+    "shap.*",
+    "statsmodels.*",
+    "scipy.*",
+    "fastworker.*",
+    "requests.*",
+    "plotly.*",
+    "boto3.*",
+    "botocore.*",
+    "onnxmltools.*",
+    "onnxruntime.*",
+    "mlflow.*",
+    "onnx.*",
+    "anthropic.*",
+    "openai.*",
+    # mcp >= 2.0 only; mcp_server.py falls back to mcp.server.fastmcp on 1.x.
+    "mcp.server.mcpserver",
+]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

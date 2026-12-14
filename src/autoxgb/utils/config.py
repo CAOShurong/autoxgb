@@ -37,7 +37,9 @@ class Config(BaseSettings):
     early_stopping_rounds: int = Field(default=50, description="Early stopping rounds")
 
     # Output settings
-    output_dir: Path = Field(default=Path("./autoxgb_output"), description="Default output directory")
+    output_dir: Path = Field(
+        default=Path("./autoxgb_output"), description="Default output directory"
+    )
     save_predictions: bool = Field(default=True, description="Save predictions to file")
     save_shap: bool = Field(default=True, description="Save SHAP analysis")
 
@@ -101,7 +103,9 @@ class Config(BaseSettings):
         try:
             import yaml
         except ImportError:
-            raise ImportError("PyYAML is required to load YAML config files. Install with: pip install pyyaml")
+            raise ImportError(
+                "PyYAML is required to load YAML config files. Install with: pip install pyyaml"
+            )
 
         with open(path, "r", encoding="utf-8") as f:
             data = yaml.safe_load(f)
@@ -128,7 +132,9 @@ class Config(BaseSettings):
             try:
                 import yaml
             except ImportError:
-                raise ImportError("PyYAML is required to save YAML config files. Install with: pip install pyyaml")
+                raise ImportError(
+                    "PyYAML is required to save YAML config files. Install with: pip install pyyaml"
+                )
 
             with open(path, "w", encoding="utf-8") as f:
                 yaml.dump(data, f, default_flow_style=False)

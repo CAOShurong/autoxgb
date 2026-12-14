@@ -52,8 +52,12 @@ class BiasAnalyzer:
         sensitive_features: pd.DataFrame,
         task_type: str = "classification",
     ):
-        self.predictions = np.array(predictions) if not isinstance(predictions, np.ndarray) else predictions
-        self.true_labels = np.array(true_labels) if not isinstance(true_labels, np.ndarray) else true_labels
+        self.predictions = (
+            np.array(predictions) if not isinstance(predictions, np.ndarray) else predictions
+        )
+        self.true_labels = (
+            np.array(true_labels) if not isinstance(true_labels, np.ndarray) else true_labels
+        )
         self.sensitive_features = sensitive_features.copy()
         self.task_type = task_type
 
@@ -78,7 +82,9 @@ class BiasAnalyzer:
 
         for column in self.sensitive_features.columns:
             group_metrics = self._calculate_group_metrics_classification(column)
-            fairness_metrics = self._calculate_fairness_metrics_classification(column, group_metrics)
+            fairness_metrics = self._calculate_fairness_metrics_classification(
+                column, group_metrics
+            )
 
             results[column] = {
                 "group_metrics": group_metrics,
@@ -121,9 +127,15 @@ class BiasAnalyzer:
             metrics = {
                 "size": int(len(y_true_group)),
                 "accuracy": float(accuracy_score(y_true_group, y_pred_group)),
-                "precision": float(precision_score(y_true_group, y_pred_group, average="binary", zero_division=0)),
-                "recall": float(recall_score(y_true_group, y_pred_group, average="binary", zero_division=0)),
-                "f1_score": float(f1_score(y_true_group, y_pred_group, average="binary", zero_division=0)),
+                "precision": float(
+                    precision_score(y_true_group, y_pred_group, average="binary", zero_division=0)
+                ),
+                "recall": float(
+                    recall_score(y_true_group, y_pred_group, average="binary", zero_division=0)
+                ),
+                "f1_score": float(
+                    f1_score(y_true_group, y_pred_group, average="binary", zero_division=0)
+                ),
             }
 
             # Calculate selection rate (positive prediction rate)
@@ -136,7 +148,9 @@ class BiasAnalyzer:
                 metrics["false_positive_rate"] = float(fp / (fp + tn)) if (fp + tn) > 0 else 0.0
                 metrics["true_negative_rate"] = float(tn / (tn + fp)) if (tn + fp) > 0 else 0.0
                 metrics["false_negative_rate"] = float(fn / (fn + tp)) if (fn + tp) > 0 else 0.0
-                metrics["positive_predictive_value"] = float(tp / (tp + fp)) if (tp + fp) > 0 else 0.0
+                metrics["positive_predictive_value"] = (
+                    float(tp / (tp + fp)) if (tp + fp) > 0 else 0.0
+                )
             except Exception:
                 # Handle cases with insufficient data
                 pass
@@ -184,7 +198,7 @@ class BiasAnalyzer:
         self, sensitive_attr: str, group_metrics: Dict[str, Any]
     ) -> Dict[str, Any]:
         """Calculate fairness metrics for classification."""
-        fairness = {}
+        fairness: Dict[str, Any] = {}
 
         groups = list(group_metrics.keys())
         if len(groups) < 2:
@@ -197,12 +211,18 @@ class BiasAnalyzer:
         ppv_values = [group_metrics[g].get("positive_predictive_value", 0) for g in groups]
 
         # Demographic parity (ratio of selection rates)
-        fairness["demographic_parity_ratio"] = float(min(selection_rates) / max(selection_rates)) if max(selection_rates) > 0 else 1.0
-        fairness["demographic_parity_difference"] = float(max(selection_rates) - min(selection_rates))
+        fairness["demographic_parity_ratio"] = (
+            float(min(selection_rates) / max(selection_rates)) if max(selection_rates) > 0 else 1.0
+        )
+        fairness["demographic_parity_difference"] = float(
+            max(selection_rates) - min(selection_rates)
+        )
 
         # Equal opportunity (TPR parity)
         if all(tpr > 0 for tpr in tpr_values):
-            fairness["equal_opportunity_ratio"] = float(min(tpr_values) / max(tpr_values)) if max(tpr_values) > 0 else 1.0
+            fairness["equal_opportunity_ratio"] = (
+                float(min(tpr_values) / max(tpr_values)) if max(tpr_values) > 0 else 1.0
+            )
         fairness["equal_opportunity_difference"] = float(max(tpr_values) - min(tpr_values))
 
         # Equalized odds (considers both TPR and FPR)
@@ -211,7 +231,9 @@ class BiasAnalyzer:
 
         # Predictive parity (PPV parity)
         if all(ppv > 0 for ppv in ppv_values):
-            fairness["predictive_parity_ratio"] = float(min(ppv_values) / max(ppv_values)) if max(ppv_values) > 0 else 1.0
+            fairness["predictive_parity_ratio"] = (
+                float(min(ppv_values) / max(ppv_values)) if max(ppv_values) > 0 else 1.0
+            )
         fairness["predictive_parity_difference"] = float(max(ppv_values) - min(ppv_values))
 
         # Overall fairness score (simple heuristic)
@@ -223,7 +245,7 @@ class BiasAnalyzer:
         self, sensitive_attr: str, group_metrics: Dict[str, Any]
     ) -> Dict[str, Any]:
         """Calculate fairness metrics for regression."""
-        fairness = {}
+        fairness: Dict[str, Any] = {}
 
         groups = list(group_metrics.keys())
         if len(groups) < 2:
@@ -235,10 +257,14 @@ class BiasAnalyzer:
         r2_values = [group_metrics[g]["r2"] for g in groups]
 
         # Error rate parity
-        fairness["mae_ratio"] = float(min(mae_values) / max(mae_values)) if max(mae_values) > 0 else 1.0
+        fairness["mae_ratio"] = (
+            float(min(mae_values) / max(mae_values)) if max(mae_values) > 0 else 1.0
+        )
         fairness["mae_difference"] = float(max(mae_values) - min(mae_values))
 
-        fairness["rmse_ratio"] = float(min(rmse_values) / max(rmse_values)) if max(rmse_values) > 0 else 1.0
+        fairness["rmse_ratio"] = (
+            float(min(rmse_values) / max(rmse_values)) if max(rmse_values) > 0 else 1.0
+        )
         fairness["rmse_difference"] = float(max(rmse_values) - min(rmse_values))
 
         # R² parity
@@ -267,7 +293,9 @@ class BiasAnalyzer:
             return float(avg_ratio * 100)
         return 100.0
 
-    def _generate_fairness_summary(self, sensitive_attr: str, fairness_metrics: Dict[str, float]) -> str:
+    def _generate_fairness_summary(
+        self, sensitive_attr: str, fairness_metrics: Dict[str, float]
+    ) -> str:
         """Generate human-readable fairness summary."""
         score = fairness_metrics.get("overall_fairness_score", 100)
 
@@ -331,7 +359,9 @@ class BiasAnalyzer:
                     sections.append(f"- F1 Score: {metrics.get('f1_score', 0):.4f}")
                     sections.append(f"- Selection Rate: {metrics.get('selection_rate', 0):.4f}")
                     if "true_positive_rate" in metrics:
-                        sections.append(f"- TPR: {metrics['true_positive_rate']:.4f}, FPR: {metrics['false_positive_rate']:.4f}")
+                        sections.append(
+                            f"- TPR: {metrics['true_positive_rate']:.4f}, FPR: {metrics['false_positive_rate']:.4f}"
+                        )
                 else:
                     sections.append(f"- MAE: {metrics.get('mae', 0):.4f}")
                     sections.append(f"- RMSE: {metrics.get('rmse', 0):.4f}")
@@ -343,15 +373,25 @@ class BiasAnalyzer:
 
             if self.task_type == "classification":
                 if "demographic_parity_ratio" in fairness:
-                    sections.append(f"- **Demographic Parity Ratio:** {fairness['demographic_parity_ratio']:.4f}")
-                    sections.append(f"- **Demographic Parity Difference:** {fairness['demographic_parity_difference']:.4f}")
+                    sections.append(
+                        f"- **Demographic Parity Ratio:** {fairness['demographic_parity_ratio']:.4f}"
+                    )
+                    sections.append(
+                        f"- **Demographic Parity Difference:** {fairness['demographic_parity_difference']:.4f}"
+                    )
 
                 if "equal_opportunity_ratio" in fairness:
-                    sections.append(f"- **Equal Opportunity Ratio:** {fairness['equal_opportunity_ratio']:.4f}")
-                    sections.append(f"- **Equal Opportunity Difference:** {fairness['equal_opportunity_difference']:.4f}")
+                    sections.append(
+                        f"- **Equal Opportunity Ratio:** {fairness['equal_opportunity_ratio']:.4f}"
+                    )
+                    sections.append(
+                        f"- **Equal Opportunity Difference:** {fairness['equal_opportunity_difference']:.4f}"
+                    )
 
                 if "predictive_parity_ratio" in fairness:
-                    sections.append(f"- **Predictive Parity Ratio:** {fairness['predictive_parity_ratio']:.4f}")
+                    sections.append(
+                        f"- **Predictive Parity Ratio:** {fairness['predictive_parity_ratio']:.4f}"
+                    )
             else:
                 if "mae_ratio" in fairness:
                     sections.append(f"- **MAE Ratio:** {fairness['mae_ratio']:.4f}")
@@ -360,7 +400,9 @@ class BiasAnalyzer:
                 if "rmse_ratio" in fairness:
                     sections.append(f"- **RMSE Ratio:** {fairness['rmse_ratio']:.4f}")
 
-            sections.append(f"\n- **Overall Fairness Score:** {fairness['overall_fairness_score']:.1f}/100")
+            sections.append(
+                f"\n- **Overall Fairness Score:** {fairness['overall_fairness_score']:.1f}/100"
+            )
 
         # Recommendations
         sections.append("\n## Recommendations\n")
@@ -377,7 +419,9 @@ class BiasAnalyzer:
 
             if score < 80:
                 recommendations.append(f"- Consider rebalancing training data for {attr}")
-                recommendations.append(f"- Apply fairness constraints during model training for {attr}")
+                recommendations.append(
+                    f"- Apply fairness constraints during model training for {attr}"
+                )
 
                 if self.task_type == "classification":
                     if results["fairness_metrics"].get("demographic_parity_ratio", 1.0) < 0.8:

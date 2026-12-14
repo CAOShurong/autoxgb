@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Union
 
 
-
 class LLMNarrativeGenerator:
     """Generate natural language narratives for ML model insights.
 
@@ -92,11 +91,15 @@ class LLMNarrativeGenerator:
 
         # Precision-Recall balance
         if abs(precision - recall) < 0.05:
-            narrative += f"The model shows **balanced performance** with precision ({precision:.1%}) "
+            narrative += (
+                f"The model shows **balanced performance** with precision ({precision:.1%}) "
+            )
             narrative += f"and recall ({recall:.1%}) closely aligned. "
         elif precision > recall:
             narrative += f"The model is **conservative**, with higher precision ({precision:.1%}) "
-            narrative += f"than recall ({recall:.1%}). It prioritizes accuracy of positive predictions "
+            narrative += (
+                f"than recall ({recall:.1%}). It prioritizes accuracy of positive predictions "
+            )
             narrative += "over catching all positive cases. "
         else:
             narrative += f"The model is **inclusive**, with higher recall ({recall:.1%}) "
@@ -115,7 +118,9 @@ class LLMNarrativeGenerator:
         else:
             auc_level = "limited discrimination ability"
 
-        narrative += f"The AUC-ROC score of {auc:.3f} indicates **{auc_level}** between classes.\n\n"
+        narrative += (
+            f"The AUC-ROC score of {auc:.3f} indicates **{auc_level}** between classes.\n\n"
+        )
 
         # Comparison with baseline if available
         if context and "baseline_metrics" in context:
@@ -129,9 +134,13 @@ class LLMNarrativeGenerator:
         if precision < 0.7:
             narrative += "- To reduce false positives, adjust the classification threshold upward\n"
         if recall < 0.7:
-            narrative += "- To reduce false negatives, adjust the classification threshold downward\n"
+            narrative += (
+                "- To reduce false negatives, adjust the classification threshold downward\n"
+            )
         if abs(precision - recall) > 0.2:
-            narrative += "- Evaluate if the precision-recall tradeoff aligns with business objectives\n"
+            narrative += (
+                "- Evaluate if the precision-recall tradeoff aligns with business objectives\n"
+            )
 
         return narrative
 
@@ -255,7 +264,9 @@ class LLMNarrativeGenerator:
 
         if not drift_detected:
             narrative += "**No significant drift detected** in the current data batch. "
-            narrative += f"The overall drift score of {drift_score:.1%} is within acceptable bounds.\n\n"
+            narrative += (
+                f"The overall drift score of {drift_score:.1%} is within acceptable bounds.\n\n"
+            )
             narrative += "The model can continue operating without immediate retraining.\n"
         else:
             # Severity-based messaging

@@ -102,11 +102,13 @@ class PerformanceMonitor:
             record["is_degraded"] = len(degraded_metrics) > 0
 
             if record["is_degraded"]:
-                self.degradation_alerts.append({
-                    "timestamp": timestamp,
-                    "degraded_metrics": degraded_metrics,
-                    "current_metrics": metrics,
-                })
+                self.degradation_alerts.append(
+                    {
+                        "timestamp": timestamp,
+                        "degraded_metrics": degraded_metrics,
+                        "current_metrics": metrics,
+                    }
+                )
 
         # Add to history
         self.performance_history.append(record)
@@ -118,15 +120,21 @@ class PerformanceMonitor:
         y_true: np.ndarray,
         y_pred: np.ndarray,
         y_pred_proba: Optional[np.ndarray] = None,
-    ) -> Dict[str, float]:
-        """Calculate classification metrics."""
-        metrics = {}
+    ) -> Dict[str, Any]:
+        """Calculate classification metrics (an "error" entry holds the message on failure)."""
+        metrics: Dict[str, Any] = {}
 
         try:
             metrics["accuracy"] = float(accuracy_score(y_true, y_pred))
-            metrics["precision"] = float(precision_score(y_true, y_pred, average="weighted", zero_division=0))
-            metrics["recall"] = float(recall_score(y_true, y_pred, average="weighted", zero_division=0))
-            metrics["f1_score"] = float(f1_score(y_true, y_pred, average="weighted", zero_division=0))
+            metrics["precision"] = float(
+                precision_score(y_true, y_pred, average="weighted", zero_division=0)
+            )
+            metrics["recall"] = float(
+                recall_score(y_true, y_pred, average="weighted", zero_division=0)
+            )
+            metrics["f1_score"] = float(
+                f1_score(y_true, y_pred, average="weighted", zero_division=0)
+            )
         except Exception as e:
             # Log error but continue
             metrics["error"] = str(e)
@@ -137,9 +145,9 @@ class PerformanceMonitor:
         self,
         y_true: np.ndarray,
         y_pred: np.ndarray,
-    ) -> Dict[str, float]:
-        """Calculate regression metrics."""
-        metrics = {}
+    ) -> Dict[str, Any]:
+        """Calculate regression metrics (an "error" entry holds the message on failure)."""
+        metrics: Dict[str, Any] = {}
 
         try:
             metrics["mae"] = float(mean_absolute_error(y_true, y_pred))
@@ -155,7 +163,7 @@ class PerformanceMonitor:
 
         return metrics
 
-    def _check_degradation(self, current_metrics: Dict[str, float]) -> List[Dict[str, Any]]:
+    def _check_degradation(self, current_metrics: Dict[str, Any]) -> List[Dict[str, Any]]:
         """Check if performance has degraded compared to baseline."""
         degraded = []
 
@@ -178,13 +186,15 @@ class PerformanceMonitor:
                 is_degraded = relative_change > self.degradation_threshold
 
             if is_degraded:
-                degraded.append({
-                    "metric": metric_name,
-                    "baseline": baseline_value,
-                    "current": current_value,
-                    "change": relative_change,
-                    "change_pct": relative_change * 100,
-                })
+                degraded.append(
+                    {
+                        "metric": metric_name,
+                        "baseline": baseline_value,
+                        "current": current_value,
+                        "change": relative_change,
+                        "change_pct": relative_change * 100,
+                    }
+                )
 
         return degraded
 
@@ -237,13 +247,15 @@ class PerformanceMonitor:
         alert_data = []
         for alert in self.degradation_alerts:
             for degraded_metric in alert["degraded_metrics"]:
-                alert_data.append({
-                    "timestamp": alert["timestamp"],
-                    "metric": degraded_metric["metric"],
-                    "baseline": degraded_metric["baseline"],
-                    "current": degraded_metric["current"],
-                    "change_pct": degraded_metric["change_pct"],
-                })
+                alert_data.append(
+                    {
+                        "timestamp": alert["timestamp"],
+                        "metric": degraded_metric["metric"],
+                        "baseline": degraded_metric["baseline"],
+                        "current": degraded_metric["current"],
+                        "change_pct": degraded_metric["change_pct"],
+                    }
+                )
 
         return pd.DataFrame(alert_data)
 

@@ -123,7 +123,9 @@ def train(
     y = df[target]
 
     # Initialize trainer
-    console.print(f"\n[yellow]⚙[/yellow]  Initializing trainer (task={task}, n_trials={n_trials})...")
+    console.print(
+        f"\n[yellow]⚙[/yellow]  Initializing trainer (task={task}, n_trials={n_trials})..."
+    )
     trainer = AutoXGBTrainer(
         task=task,
         n_trials=n_trials,
@@ -155,7 +157,7 @@ def train(
         from rich.table import Table
 
         preferred = [trainer.optimisation_metric, "accuracy", "roc_auc", "log_loss", "rmse", "mae"]
-        keys = [k for k in dict.fromkeys(preferred) if k in wf["mean"]][:4]
+        keys = [k for k in dict.fromkeys(preferred) if k is not None and k in wf["mean"]][:4]
         table = Table(title=f"Walk-forward folds (tuning metric: {trainer.optimisation_metric})")
         table.add_column("fold", justify="right")
         table.add_column("train rows", justify="right")
@@ -167,7 +169,9 @@ def train(
             b = bounds.get(f["fold"], {})
             window = f"{str(b.get('test_start', ''))[:10]} → {str(b.get('test_end', ''))[:10]}"
             table.add_row(
-                str(f["fold"]), str(b.get("train_rows", "")), window,
+                str(f["fold"]),
+                str(b.get("train_rows", "")),
+                window,
                 *[f"{f.get(k, float('nan')):.4f}" for k in keys],
             )
         table.add_section()
@@ -220,7 +224,10 @@ def validate(
     model_path: Path = typer.Argument(..., help="Path to trained model (.pkl)"),
     target: str = typer.Argument(..., help="Target column name"),
     output_dir: Path = typer.Option(
-        Path("./validation_output"), "--output", "-o", help="Output directory for validation reports"
+        Path("./validation_output"),
+        "--output",
+        "-o",
+        help="Output directory for validation reports",
     ),
 ) -> None:
     """
@@ -293,7 +300,7 @@ def validate(
     # Evaluate
     console.print("\n[yellow]⚙[/yellow]  Calculating metrics...")
     evaluator = ModelEvaluator(task=trainer.task)
-    metrics = evaluator.evaluate(y.values, predictions, probabilities)
+    metrics = evaluator.evaluate(y.values, predictions, probabilities)  # type: ignore[arg-type]  # pandas-stubs: .values may be an ExtensionArray
 
     # Print metrics
     console.print("\n[bold]📊 Validation Metrics:[/bold]")
@@ -314,9 +321,7 @@ def validate(
     console.print(f"\n[green]✓[/green] Report saved to: {report_path}")
 
     # Save predictions
-    predictions_df = pd.DataFrame({
-        "prediction": predictions
-    })
+    predictions_df = pd.DataFrame({"prediction": predictions})
     if probabilities is not None:
         for i in range(probabilities.shape[1]):
             predictions_df[f"probability_class_{i}"] = probabilities[:, i]
@@ -389,6 +394,7 @@ def explain(
 
     # Preprocess data
     console.print("\n[yellow]⚙[/yellow]  Preprocessing data...")
+    assert trainer.preprocessor is not None  # restored by AutoXGBTrainer.load()
     X_encoded = trainer.preprocessor.transform(df)
 
     # Sample if needed
@@ -422,7 +428,7 @@ def explain(
 
     console.print("\n[bold]🎯 Top 10 Most Important Features:[/bold]")
     for idx, row in importance_df.head(10).iterrows():
-        console.print(f"  {idx+1}. {row['feature']}: {row['importance']:.6f}")
+        console.print(f"  {idx+1}. {row['feature']}: {row['importance']:.6f}")  # type: ignore[operator]  # pandas-stubs: index label is Hashable (RangeIndex here)
 
     # Generate comprehensive report
     console.print("\n[yellow]⚙[/yellow]  Generating SHAP visualizations and reports...")
@@ -445,9 +451,13 @@ def explain(
 @app.command()
 def serve(
     port: int = typer.Option(8000, "--port", "-p", help="Port to run the server on"),
-    host: str = typer.Option("127.0.0.1", "--host", help="Host to bind the server to (use 0.0.0.0 to expose)"),
+    host: str = typer.Option(
+        "127.0.0.1", "--host", help="Host to bind the server to (use 0.0.0.0 to expose)"
+    ),
     reload: bool = typer.Option(False, "--reload", help="Enable auto-reload for development"),
-    data_dir: Path = typer.Option(Path("./data"), "--data-dir", "-d", help="Directory for data storage"),
+    data_dir: Path = typer.Option(
+        Path("./data"), "--data-dir", "-d", help="Directory for data storage"
+    ),
 ) -> None:
     """
     Start the AutoXGBoost API server for Studio UI.
@@ -461,8 +471,7 @@ def serve(
     """
     console.print(
         Panel.fit(
-            "[bold cyan]AutoXGBoost API Server[/bold cyan]\n"
-            "[dim]ML backend for Studio UI[/dim]",
+            "[bold cyan]AutoXGBoost API Server[/bold cyan]\n" "[dim]ML backend for Studio UI[/dim]",
             border_style="blue",
         )
     )
@@ -481,6 +490,7 @@ def serve(
 
     try:
         from autoxgb.api.server import run_server
+
         run_server(host=host, port=port, reload=reload, data_dir=str(data_dir))
     except ImportError as e:
         console.print(f"\n[red]✗[/red] Missing dependencies: {e}")
@@ -497,7 +507,9 @@ def forecast(
     timestamp_col: str = typer.Argument(..., help="Timestamp column name"),
     target: str = typer.Argument(..., help="Target column name"),
     horizon: int = typer.Option(7, help="Forecast horizon (steps ahead)"),
-    frequency: str = typer.Option("D", help="Data frequency (D=daily, H=hourly, W=weekly, M=monthly)"),
+    frequency: str = typer.Option(
+        "D", help="Data frequency (D=daily, H=hourly, W=weekly, M=monthly)"
+    ),
     steps: int = typer.Option(None, help="Number of steps to forecast (default: same as horizon)"),
     output_dir: Path = typer.Option(Path("./forecasts"), help="Output directory for forecasts"),
 ) -> None:
@@ -506,11 +518,13 @@ def forecast(
     Example:
         autoxgb forecast sales.csv date sales --horizon 30 --frequency D
     """
-    console.print(Panel.fit(
-        "[bold]AutoXGBoost Temporal Forecasting[/bold]\n"
-        "[dim]Lag, seasonal and calendar features[/dim]",
-        border_style="blue"
-    ))
+    console.print(
+        Panel.fit(
+            "[bold]AutoXGBoost Temporal Forecasting[/bold]\n"
+            "[dim]Lag, seasonal and calendar features[/dim]",
+            border_style="blue",
+        )
+    )
 
     import pandas as pd
 
@@ -549,7 +563,7 @@ def forecast(
     from autoxgb import AutoXGBTrainer
     import pandas as pd
 
-    trainer = AutoXGBTrainer(task='forecasting')
+    trainer = AutoXGBTrainer(task="forecasting")
 
     # Train
     console.print("\n[yellow]⚙[/yellow]  Training forecaster with temporal features...")
@@ -561,7 +575,7 @@ def forecast(
             timestamp_col=timestamp_col,
             target_col=target,
             horizon=horizon,
-            frequency=frequency
+            frequency=frequency,
         )
     except Exception as e:
         console.print(f"\n[red]✗[/red] Error during training: {e}")
@@ -581,13 +595,15 @@ def forecast(
 
     # Save results
     output_dir.mkdir(parents=True, exist_ok=True)
-    forecast_df = pd.DataFrame({
-        'step': range(1, forecast_steps + 1),
-        timestamp_col: pd.to_datetime(forecast['timestamps']),
-        'forecast': forecast['point_forecast'],
-        'lower_bound': forecast['lower_bound'],
-        'upper_bound': forecast['upper_bound'],
-    })
+    forecast_df = pd.DataFrame(
+        {
+            "step": range(1, forecast_steps + 1),
+            timestamp_col: pd.to_datetime(forecast["timestamps"]),
+            "forecast": forecast["point_forecast"],
+            "lower_bound": forecast["lower_bound"],
+            "upper_bound": forecast["upper_bound"],
+        }
+    )
 
     output_file = output_dir / "forecast.csv"
     forecast_df.to_csv(output_file, index=False)

@@ -38,7 +38,9 @@ class LocalStorage(StorageBackend):
         """Get full filesystem path for a key."""
         return self.base_path / key
 
-    def save(self, key: str, data: Union[bytes, str, Dict], content_type: str = "application/json") -> str:
+    def save(
+        self, key: str, data: Union[bytes, str, Dict], content_type: str = "application/json"
+    ) -> str:
         """Save data to local filesystem."""
         path = self._get_full_path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -98,7 +100,9 @@ class LocalStorage(StorageBackend):
             search_dir = self.base_path / prefix.rstrip("/")
             if not search_dir.exists():
                 # Maybe prefix is partial - search from parent
-                search_dir = self.base_path / prefix.split("/")[0] if "/" in prefix else self.base_path
+                search_dir = (
+                    self.base_path / prefix.split("/")[0] if "/" in prefix else self.base_path
+                )
         else:
             search_dir = self.base_path
 

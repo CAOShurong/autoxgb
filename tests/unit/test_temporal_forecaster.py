@@ -13,10 +13,7 @@ def simple_timeseries():
     np.random.seed(42)
     n = 100
     dates = pd.date_range("2024-01-01", periods=n, freq="D")
-    df = pd.DataFrame({
-        "date": dates,
-        "sales": 100 + 0.5 * np.arange(n) + np.random.randn(n) * 5
-    })
+    df = pd.DataFrame({"date": dates, "sales": 100 + 0.5 * np.arange(n) + np.random.randn(n) * 5})
     return df
 
 
@@ -32,10 +29,7 @@ def seasonal_timeseries():
     trend = 100 + 0.5 * t
     noise = np.random.randn(n) * 3
 
-    df = pd.DataFrame({
-        "timestamp": dates,
-        "value": trend + seasonal + noise
-    })
+    df = pd.DataFrame({"timestamp": dates, "value": trend + seasonal + noise})
     return df
 
 
@@ -46,12 +40,14 @@ def timeseries_with_exog():
     n = 150
     dates = pd.date_range("2024-01-01", periods=n, freq="D")
 
-    df = pd.DataFrame({
-        "date": dates,
-        "sales": 100 + 0.5 * np.arange(n) + np.random.randn(n) * 5,
-        "price": 50 + np.random.randn(n) * 2,
-        "promotion": np.random.choice([0, 1], size=n, p=[0.8, 0.2])
-    })
+    df = pd.DataFrame(
+        {
+            "date": dates,
+            "sales": 100 + 0.5 * np.arange(n) + np.random.randn(n) * 5,
+            "price": 50 + np.random.randn(n) * 2,
+            "promotion": np.random.choice([0, 1], size=n, p=[0.8, 0.2]),
+        }
+    )
     return df
 
 
@@ -78,7 +74,7 @@ class TestTemporalForecaster:
             quantiles=[0.05, 0.95],
             n_estimators=200,
             max_depth=5,
-            learning_rate=0.05
+            learning_rate=0.05,
         )
 
         assert forecaster.horizon == 7
@@ -93,11 +89,7 @@ class TestTemporalForecaster:
         """Test fit method."""
         forecaster = TemporalForecaster(horizon=7, frequency="D")
 
-        forecaster.fit(
-            data=simple_timeseries,
-            timestamp_col="date",
-            target_col="sales"
-        )
+        forecaster.fit(data=simple_timeseries, timestamp_col="date", target_col="sales")
 
         assert forecaster.is_fitted_
         assert forecaster.timestamp_col_ == "date"
@@ -109,17 +101,13 @@ class TestTemporalForecaster:
 
     def test_fit_with_exogenous_variables(self, timeseries_with_exog):
         """Test fit with exogenous variables."""
-        forecaster = TemporalForecaster(
-            horizon=7,
-            frequency="D",
-            use_exog=True
-        )
+        forecaster = TemporalForecaster(horizon=7, frequency="D", use_exog=True)
 
         forecaster.fit(
             data=timeseries_with_exog,
             timestamp_col="date",
             target_col="sales",
-            exog_cols=["price", "promotion"]
+            exog_cols=["price", "promotion"],
         )
 
         assert forecaster.is_fitted_
@@ -130,11 +118,7 @@ class TestTemporalForecaster:
         """Test fit on seasonal data."""
         forecaster = TemporalForecaster(horizon=14, frequency="D")
 
-        forecaster.fit(
-            data=seasonal_timeseries,
-            timestamp_col="timestamp",
-            target_col="value"
-        )
+        forecaster.fit(data=seasonal_timeseries, timestamp_col="timestamp", target_col="value")
 
         assert forecaster.is_fitted_
         assert len(forecaster.feature_cols_) > 0
@@ -150,11 +134,7 @@ class TestTemporalForecaster:
         """Test basic prediction."""
         forecaster = TemporalForecaster(horizon=7, frequency="D")
 
-        forecaster.fit(
-            data=simple_timeseries,
-            timestamp_col="date",
-            target_col="sales"
-        )
+        forecaster.fit(data=simple_timeseries, timestamp_col="date", target_col="sales")
 
         forecast = forecaster.predict(steps=7)
 
@@ -166,11 +146,7 @@ class TestTemporalForecaster:
         """Test prediction with intervals."""
         forecaster = TemporalForecaster(horizon=7, frequency="D")
 
-        forecaster.fit(
-            data=simple_timeseries,
-            timestamp_col="date",
-            target_col="sales"
-        )
+        forecaster.fit(data=simple_timeseries, timestamp_col="date", target_col="sales")
 
         forecast = forecaster.predict(steps=7, return_intervals=True)
 
@@ -186,17 +162,9 @@ class TestTemporalForecaster:
 
     def test_predict_intervals_ordering(self, simple_timeseries):
         """Test that prediction intervals are properly ordered."""
-        forecaster = TemporalForecaster(
-            horizon=7,
-            frequency="D",
-            quantiles=[0.1, 0.9]
-        )
+        forecaster = TemporalForecaster(horizon=7, frequency="D", quantiles=[0.1, 0.9])
 
-        forecaster.fit(
-            data=simple_timeseries,
-            timestamp_col="date",
-            target_col="sales"
-        )
+        forecaster.fit(data=simple_timeseries, timestamp_col="date", target_col="sales")
 
         forecast = forecaster.predict(steps=7, return_intervals=True)
 
@@ -210,11 +178,7 @@ class TestTemporalForecaster:
         """Test probabilistic forecasting."""
         forecaster = TemporalForecaster(horizon=7, frequency="D")
 
-        forecaster.fit(
-            data=simple_timeseries,
-            timestamp_col="date",
-            target_col="sales"
-        )
+        forecaster.fit(data=simple_timeseries, timestamp_col="date", target_col="sales")
 
         samples = forecaster.predict_proba(steps=7, n_samples=100)
 
@@ -233,11 +197,7 @@ class TestTemporalForecaster:
         """Test getting feature importance."""
         forecaster = TemporalForecaster(horizon=7, frequency="D")
 
-        forecaster.fit(
-            data=simple_timeseries,
-            timestamp_col="date",
-            target_col="sales"
-        )
+        forecaster.fit(data=simple_timeseries, timestamp_col="date", target_col="sales")
 
         importance = forecaster.get_feature_importance()
 
@@ -247,9 +207,9 @@ class TestTemporalForecaster:
         assert len(importance) > 0
 
         # Should be sorted by importance
-        assert (importance["importance"].values == sorted(
-            importance["importance"].values, reverse=True
-        )).all()
+        assert (
+            importance["importance"].values == sorted(importance["importance"].values, reverse=True)
+        ).all()
 
     def test_get_feature_importance_without_fit_raises_error(self):
         """Test get_feature_importance without fit raises error."""
@@ -263,11 +223,7 @@ class TestTemporalForecaster:
         for horizon in [1, 7, 14, 30]:
             forecaster = TemporalForecaster(horizon=horizon, frequency="D")
 
-            forecaster.fit(
-                data=simple_timeseries,
-                timestamp_col="date",
-                target_col="sales"
-            )
+            forecaster.fit(data=simple_timeseries, timestamp_col="date", target_col="sales")
 
             forecast = forecaster.predict(steps=horizon)
 
@@ -277,34 +233,26 @@ class TestTemporalForecaster:
         """Test with different data frequencies."""
         for freq, periods in [("D", 100), ("H", 168), ("W", 52)]:
             n = periods
-            df = pd.DataFrame({
-                "date": pd.date_range("2024-01-01", periods=n, freq=freq),
-                "value": 100 + np.random.randn(n) * 10
-            })
+            df = pd.DataFrame(
+                {
+                    "date": pd.date_range("2024-01-01", periods=n, freq=freq),
+                    "value": 100 + np.random.randn(n) * 10,
+                }
+            )
 
             forecaster = TemporalForecaster(horizon=7, frequency=freq)
 
-            forecaster.fit(
-                data=df,
-                timestamp_col="date",
-                target_col="value"
-            )
+            forecaster.fit(data=df, timestamp_col="date", target_col="value")
 
             assert forecaster.is_fitted_
 
     def test_custom_quantiles(self, simple_timeseries):
         """Test with custom quantiles."""
         forecaster = TemporalForecaster(
-            horizon=7,
-            frequency="D",
-            quantiles=[0.05, 0.95]  # 90% interval
+            horizon=7, frequency="D", quantiles=[0.05, 0.95]  # 90% interval
         )
 
-        forecaster.fit(
-            data=simple_timeseries,
-            timestamp_col="date",
-            target_col="sales"
-        )
+        forecaster.fit(data=simple_timeseries, timestamp_col="date", target_col="sales")
 
         assert forecaster.quantiles == [0.05, 0.95]
         assert forecaster.model_lower is not None
@@ -314,11 +262,7 @@ class TestTemporalForecaster:
         """Test that all three models are fitted."""
         forecaster = TemporalForecaster(horizon=7, frequency="D")
 
-        forecaster.fit(
-            data=simple_timeseries,
-            timestamp_col="date",
-            target_col="sales"
-        )
+        forecaster.fit(data=simple_timeseries, timestamp_col="date", target_col="sales")
 
         # All models should be fitted
         assert forecaster.model_point is not None
@@ -334,11 +278,7 @@ class TestTemporalForecaster:
         """Test integration with AutoTemporalFeatures."""
         forecaster = TemporalForecaster(horizon=7, frequency="D")
 
-        forecaster.fit(
-            data=simple_timeseries,
-            timestamp_col="date",
-            target_col="sales"
-        )
+        forecaster.fit(data=simple_timeseries, timestamp_col="date", target_col="sales")
 
         # Should have temporal features instance
         assert forecaster.temporal_features is not None
@@ -351,11 +291,7 @@ class TestTemporalForecaster:
         """Test that feature columns are correctly identified."""
         forecaster = TemporalForecaster(horizon=7, frequency="D")
 
-        forecaster.fit(
-            data=simple_timeseries,
-            timestamp_col="date",
-            target_col="sales"
-        )
+        forecaster.fit(data=simple_timeseries, timestamp_col="date", target_col="sales")
 
         # Feature columns should not include target or timestamp
         assert forecaster.target_col_ not in forecaster.feature_cols_
@@ -363,17 +299,13 @@ class TestTemporalForecaster:
 
     def test_exogenous_variables_included(self, timeseries_with_exog):
         """Test that exogenous variables are included in features."""
-        forecaster = TemporalForecaster(
-            horizon=7,
-            frequency="D",
-            use_exog=True
-        )
+        forecaster = TemporalForecaster(horizon=7, frequency="D", use_exog=True)
 
         forecaster.fit(
             data=timeseries_with_exog,
             timestamp_col="date",
             target_col="sales",
-            exog_cols=["price", "promotion"]
+            exog_cols=["price", "promotion"],
         )
 
         # Exogenous variables should be in feature columns
@@ -388,14 +320,10 @@ class TestTemporalForecaster:
             n_estimators=50,
             max_depth=3,
             learning_rate=0.05,
-            subsample=0.8
+            subsample=0.8,
         )
 
-        forecaster.fit(
-            data=simple_timeseries,
-            timestamp_col="date",
-            target_col="sales"
-        )
+        forecaster.fit(data=simple_timeseries, timestamp_col="date", target_col="sales")
 
         # Should be fitted with custom params
         assert forecaster.is_fitted_
@@ -403,19 +331,17 @@ class TestTemporalForecaster:
 
     def test_short_timeseries_handling(self):
         """Test handling of short time-series."""
-        short_df = pd.DataFrame({
-            "date": pd.date_range("2024-01-01", periods=30, freq="D"),
-            "value": np.random.randn(30)
-        })
+        short_df = pd.DataFrame(
+            {
+                "date": pd.date_range("2024-01-01", periods=30, freq="D"),
+                "value": np.random.randn(30),
+            }
+        )
 
         forecaster = TemporalForecaster(horizon=7, frequency="D")
 
         # Should handle short series
-        forecaster.fit(
-            data=short_df,
-            timestamp_col="date",
-            target_col="value"
-        )
+        forecaster.fit(data=short_df, timestamp_col="date", target_col="value")
 
         assert forecaster.is_fitted_
 
@@ -423,11 +349,7 @@ class TestTemporalForecaster:
         """Test predicting different number of steps."""
         forecaster = TemporalForecaster(horizon=14, frequency="D")
 
-        forecaster.fit(
-            data=simple_timeseries,
-            timestamp_col="date",
-            target_col="sales"
-        )
+        forecaster.fit(data=simple_timeseries, timestamp_col="date", target_col="sales")
 
         # Predict different steps
         for steps in [1, 7, 14]:
@@ -438,11 +360,7 @@ class TestTemporalForecaster:
         """Test that models persist after fitting."""
         forecaster = TemporalForecaster(horizon=7, frequency="D")
 
-        forecaster.fit(
-            data=simple_timeseries,
-            timestamp_col="date",
-            target_col="sales"
-        )
+        forecaster.fit(data=simple_timeseries, timestamp_col="date", target_col="sales")
 
         # Store models
         model_point = forecaster.model_point
@@ -461,11 +379,7 @@ class TestTemporalForecaster:
         """Test NaN handling in generated features."""
         forecaster = TemporalForecaster(horizon=7, frequency="D")
 
-        forecaster.fit(
-            data=simple_timeseries,
-            timestamp_col="date",
-            target_col="sales"
-        )
+        forecaster.fit(data=simple_timeseries, timestamp_col="date", target_col="sales")
 
         # Fitting should handle NaN values from lag features
         assert forecaster.is_fitted_
@@ -474,11 +388,7 @@ class TestTemporalForecaster:
         """Test that feature importance includes all features."""
         forecaster = TemporalForecaster(horizon=7, frequency="D")
 
-        forecaster.fit(
-            data=simple_timeseries,
-            timestamp_col="date",
-            target_col="sales"
-        )
+        forecaster.fit(data=simple_timeseries, timestamp_col="date", target_col="sales")
 
         importance = forecaster.get_feature_importance()
 
@@ -493,17 +403,9 @@ class TestTemporalForecaster:
 
     def test_quantile_models_use_correct_objectives(self, simple_timeseries):
         """Test that quantile models use correct objectives."""
-        forecaster = TemporalForecaster(
-            horizon=7,
-            frequency="D",
-            quantiles=[0.1, 0.9]
-        )
+        forecaster = TemporalForecaster(horizon=7, frequency="D", quantiles=[0.1, 0.9])
 
-        forecaster.fit(
-            data=simple_timeseries,
-            timestamp_col="date",
-            target_col="sales"
-        )
+        forecaster.fit(data=simple_timeseries, timestamp_col="date", target_col="sales")
 
         # Point model should use squarederror
         # Quantile models should use quantileerror
@@ -516,11 +418,7 @@ class TestTemporalForecaster:
         """Test that predict_proba generates diverse samples."""
         forecaster = TemporalForecaster(horizon=7, frequency="D")
 
-        forecaster.fit(
-            data=simple_timeseries,
-            timestamp_col="date",
-            target_col="sales"
-        )
+        forecaster.fit(data=simple_timeseries, timestamp_col="date", target_col="sales")
 
         samples = forecaster.predict_proba(steps=7, n_samples=100)
 

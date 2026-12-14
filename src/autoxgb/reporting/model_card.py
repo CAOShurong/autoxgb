@@ -9,11 +9,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 
-
 # Confusion-matrix cells are counts; never print them as 0.0000.
 _COUNT_METRICS = frozenset(
     {"true_negatives", "false_positives", "false_negatives", "true_positives"}
 )
+
 
 class ModelCardGenerator:
     """Generate model cards with comprehensive model documentation.
@@ -55,7 +55,7 @@ class ModelCardGenerator:
         self.task_type = task_type
 
         self.training_details: Dict[str, Any] = {}
-        self.performance_metrics: Dict[str, float] = {}
+        self.performance_metrics: Dict[str, Dict[str, float]] = {}
         self.feature_info: Dict[str, Any] = {}
         self.intended_use: List[str] = []
         self.limitations: List[str] = []
@@ -161,9 +161,7 @@ class ModelCardGenerator:
         self.limitations = limitations
         return self
 
-    def add_ethical_considerations(
-        self, considerations: List[str]
-    ) -> "ModelCardGenerator":
+    def add_ethical_considerations(self, considerations: List[str]) -> "ModelCardGenerator":
         """Add ethical considerations.
 
         Args:
@@ -175,9 +173,7 @@ class ModelCardGenerator:
         self.ethical_considerations = considerations
         return self
 
-    def add_bias_metrics(
-        self, bias_metrics: Dict[str, Any]
-    ) -> "ModelCardGenerator":
+    def add_bias_metrics(self, bias_metrics: Dict[str, Any]) -> "ModelCardGenerator":
         """Add bias analysis results.
 
         Args:
@@ -189,9 +185,7 @@ class ModelCardGenerator:
         self.bias_metrics = bias_metrics
         return self
 
-    def add_preprocessing_steps(
-        self, steps: List[str]
-    ) -> "ModelCardGenerator":
+    def add_preprocessing_steps(self, steps: List[str]) -> "ModelCardGenerator":
         """Add preprocessing pipeline steps.
 
         Args:
@@ -203,9 +197,7 @@ class ModelCardGenerator:
         self.preprocessing_steps = steps
         return self
 
-    def add_hyperparameters(
-        self, params: Dict[str, Any]
-    ) -> "ModelCardGenerator":
+    def add_hyperparameters(self, params: Dict[str, Any]) -> "ModelCardGenerator":
         """Add model hyperparameters.
 
         Args:
@@ -300,7 +292,11 @@ class ModelCardGenerator:
     def _generate_training_data(self) -> str:
         """Generate training data section."""
         details = self.training_details
-        duration = f"{details.get('training_duration', 0):.2f}s" if details.get('training_duration') else "N/A"
+        duration = (
+            f"{details.get('training_duration', 0):.2f}s"
+            if details.get("training_duration")
+            else "N/A"
+        )
 
         return f"""## Training Data
 
@@ -322,7 +318,11 @@ class ModelCardGenerator:
             sections.append(f"### {title}\n")
             for metric, value in metrics.items():
                 is_count = metric in _COUNT_METRICS or metric.endswith("_count")
-                if isinstance(value, float) and value.is_integer() and (is_count or abs(value) >= 1):
+                if (
+                    isinstance(value, float)
+                    and value.is_integer()
+                    and (is_count or abs(value) >= 1)
+                ):
                     sections.append(f"- **{metric}:** {int(value):,}")
                 elif isinstance(value, float):
                     sections.append(f"- **{metric}:** {value:.4f}")
@@ -342,7 +342,7 @@ class ModelCardGenerator:
         sections.append(f"- **Numerical Features:** {len(info.get('numerical_features', []))}")
 
         # Top important features
-        importance = info.get('feature_importance', {})
+        importance = info.get("feature_importance", {})
         if importance:
             sections.append("\n### Top 10 Most Important Features\n")
             sorted_features = sorted(importance.items(), key=lambda x: x[1], reverse=True)[:10]
@@ -370,12 +370,12 @@ class ModelCardGenerator:
         """Generate bias analysis section."""
         sections = ["## Bias Analysis\n"]
 
-        if 'summary' in self.bias_metrics:
-            sections.append(self.bias_metrics['summary'])
+        if "summary" in self.bias_metrics:
+            sections.append(self.bias_metrics["summary"])
 
-        if 'group_metrics' in self.bias_metrics:
+        if "group_metrics" in self.bias_metrics:
             sections.append("\n### Performance by Group\n")
-            for group, metrics in self.bias_metrics['group_metrics'].items():
+            for group, metrics in self.bias_metrics["group_metrics"].items():
                 sections.append(f"\n**{group}:**")
                 for metric, value in metrics.items():
                     if isinstance(value, float):

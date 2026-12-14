@@ -17,6 +17,7 @@ import pandas as pd
 
 class SuggestionType(Enum):
     """Types of suggestions."""
+
     MISSING_FEATURES = "missing_features"
     DATA_QUALITY = "data_quality"
     FEATURE_ENGINEERING = "feature_engineering"
@@ -26,6 +27,7 @@ class SuggestionType(Enum):
 
 class Priority(Enum):
     """Suggestion priority levels."""
+
     LOW = "low"
     MEDIUM = "medium"
     HIGH = "high"
@@ -35,6 +37,7 @@ class Priority(Enum):
 @dataclass
 class Suggestion:
     """A single suggestion with action."""
+
     id: str
     type: SuggestionType
     priority: Priority
@@ -43,6 +46,18 @@ class Suggestion:
     impact: str  # Expected impact of applying the suggestion
     action: Optional[Callable] = None  # Function to apply the suggestion
     parameters: Optional[Dict[str, Any]] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        """JSON-friendly view (the callable `action` is omitted)."""
+        return {
+            "id": self.id,
+            "type": self.type.value,
+            "priority": self.priority.value,
+            "title": self.title,
+            "description": self.description,
+            "impact": self.impact,
+            "parameters": self.parameters,
+        }
 
 
 class SuggestionsEngine:
@@ -90,7 +105,7 @@ class SuggestionsEngine:
             Priority.CRITICAL: 0,
             Priority.HIGH: 1,
             Priority.MEDIUM: 2,
-            Priority.LOW: 3
+            Priority.LOW: 3,
         }
         self.suggestions.sort(key=lambda s: priority_order[s.priority])
 
@@ -114,60 +129,69 @@ class SuggestionsEngine:
                 priority = Priority.LOW
                 action_desc = f"Apply simple imputation ({pct:.1f}% missing)"
 
-            self.suggestions.append(Suggestion(
-                id=f"missing_{col}",
-                type=SuggestionType.DATA_QUALITY,
-                priority=priority,
-                title=f"Missing values in '{col}'",
-                description=f"{missing[col]:,} missing values ({pct:.1f}%)",
-                impact=action_desc,
-                parameters={'column': col, 'missing_pct': pct}
-            ))
+            self.suggestions.append(
+                Suggestion(
+                    id=f"missing_{col}",
+                    type=SuggestionType.DATA_QUALITY,
+                    priority=priority,
+                    title=f"Missing values in '{col}'",
+                    description=f"{missing[col]:,} missing values ({pct:.1f}%)",
+                    impact=action_desc,
+                    parameters={"column": col, "missing_pct": pct},
+                )
+            )
 
     def _check_data_types(self, df: pd.DataFrame):
         """Check for potential data type issues."""
         for col in df.columns:
             # Check if numeric column is stored as object
-            if df[col].dtype == 'object':
+            if df[col].dtype == "object":
                 try:
                     # Try converting to numeric
-                    numeric_vals = pd.to_numeric(df[col], errors='coerce')
+                    numeric_vals = pd.to_numeric(df[col], errors="coerce")
                     if numeric_vals.notna().sum() / len(df) > 0.8:
-                        self.suggestions.append(Suggestion(
-                            id=f"dtype_{col}",
-                            type=SuggestionType.DATA_QUALITY,
-                            priority=Priority.MEDIUM,
-                            title=f"'{col}' should be numeric",
-                            description="Column stored as text but contains numeric values",
-                            impact="Convert to numeric for better model performance",
-                            parameters={'column': col}
-                        ))
+                        self.suggestions.append(
+                            Suggestion(
+                                id=f"dtype_{col}",
+                                type=SuggestionType.DATA_QUALITY,
+                                priority=Priority.MEDIUM,
+                                title=f"'{col}' should be numeric",
+                                description="Column stored as text but contains numeric values",
+                                impact="Convert to numeric for better model performance",
+                                parameters={"column": col},
+                            )
+                        )
                 except Exception:
                     pass
 
     def _check_temporal_features(self, df: pd.DataFrame):
         """Check for date columns and suggest temporal features."""
         for col in df.columns:
-            if 'date' in col.lower() or 'time' in col.lower():
+            if "date" in col.lower() or "time" in col.lower():
                 try:
                     # Try parsing as datetime
                     pd.to_datetime(df[col])
 
-                    self.suggestions.append(Suggestion(
-                        id=f"temporal_{col}",
-                        type=SuggestionType.MISSING_FEATURES,
-                        priority=Priority.HIGH,
-                        title=f"Generate temporal features from '{col}'",
-                        description="Date column detected but no temporal features found",
-                        impact="Add lag features, rolling statistics, seasonality indicators",
-                        parameters={'column': col, 'feature_types': ['lag', 'rolling', 'calendar']}
-                    ))
+                    self.suggestions.append(
+                        Suggestion(
+                            id=f"temporal_{col}",
+                            type=SuggestionType.MISSING_FEATURES,
+                            priority=Priority.HIGH,
+                            title=f"Generate temporal features from '{col}'",
+                            description="Date column detected but no temporal features found",
+                            impact="Add lag features, rolling statistics, seasonality indicators",
+                            parameters={
+                                "column": col,
+                                "feature_types": ["lag", "rolling", "calendar"],
+                            },
+                        )
+                    )
                 except Exception:
                     pass
 
     def _check_categorical_encoding(self, df: pd.DataFrame):
         """Check for categorical columns that need encoding."""
-        for col in df.select_dtypes(include=['object', 'category']).columns:
+        for col in df.select_dtypes(include=["object", "category"]).columns:
             n_unique = df[col].nunique()
 
             if n_unique > 100:
@@ -180,15 +204,17 @@ class SuggestionsEngine:
                 priority = Priority.LOW
                 method = "one-hot encoding"
 
-            self.suggestions.append(Suggestion(
-                id=f"encoding_{col}",
-                type=SuggestionType.FEATURE_ENGINEERING,
-                priority=priority,
-                title=f"Encode categorical column '{col}'",
-                description=f"{n_unique} unique values",
-                impact=f"Apply {method} for model compatibility",
-                parameters={'column': col, 'n_unique': n_unique, 'method': method}
-            ))
+            self.suggestions.append(
+                Suggestion(
+                    id=f"encoding_{col}",
+                    type=SuggestionType.FEATURE_ENGINEERING,
+                    priority=priority,
+                    title=f"Encode categorical column '{col}'",
+                    description=f"{n_unique} unique values",
+                    impact=f"Apply {method} for model compatibility",
+                    parameters={"column": col, "n_unique": n_unique, "method": method},
+                )
+            )
 
     def _check_imbalance(self, df: pd.DataFrame, target_col: Optional[str]):
         """Check for class imbalance in classification tasks."""
@@ -210,15 +236,17 @@ class SuggestionsEngine:
                         priority = Priority.MEDIUM
                         method = "class weighting or oversampling"
 
-                    self.suggestions.append(Suggestion(
-                        id="imbalance",
-                        type=SuggestionType.MODEL_OPTIMIZATION,
-                        priority=priority,
-                        title="Class imbalance detected",
-                        description=f"Imbalance ratio: {ratio:.1f}:1",
-                        impact=f"Apply {method} to improve minority class performance",
-                        parameters={'ratio': ratio, 'method': method}
-                    ))
+                    self.suggestions.append(
+                        Suggestion(
+                            id="imbalance",
+                            type=SuggestionType.MODEL_OPTIMIZATION,
+                            priority=priority,
+                            title="Class imbalance detected",
+                            description=f"Imbalance ratio: {ratio:.1f}:1",
+                            impact=f"Apply {method} to improve minority class performance",
+                            parameters={"ratio": ratio, "method": method},
+                        )
+                    )
 
     def _check_outliers(self, df: pd.DataFrame):
         """Check for outliers in numeric columns."""
@@ -235,15 +263,17 @@ class SuggestionsEngine:
             if outlier_pct > 5:
                 priority = Priority.MEDIUM if outlier_pct > 10 else Priority.LOW
 
-                self.suggestions.append(Suggestion(
-                    id=f"outliers_{col}",
-                    type=SuggestionType.DATA_QUALITY,
-                    priority=priority,
-                    title=f"Outliers in '{col}'",
-                    description=f"{outliers:,} outliers ({outlier_pct:.1f}%)",
-                    impact="Consider winsorization or robust scaling",
-                    parameters={'column': col, 'outlier_pct': outlier_pct}
-                ))
+                self.suggestions.append(
+                    Suggestion(
+                        id=f"outliers_{col}",
+                        type=SuggestionType.DATA_QUALITY,
+                        priority=priority,
+                        title=f"Outliers in '{col}'",
+                        description=f"{outliers:,} outliers ({outlier_pct:.1f}%)",
+                        impact="Consider winsorization or robust scaling",
+                        parameters={"column": col, "outlier_pct": outlier_pct},
+                    )
+                )
 
     def _check_correlations(self, df: pd.DataFrame):
         """Check for highly correlated features."""
@@ -256,23 +286,23 @@ class SuggestionsEngine:
             high_corr = []
             for i in range(len(corr_matrix.columns)):
                 for j in range(i + 1, len(corr_matrix.columns)):
-                    if corr_matrix.iloc[i, j] > 0.9:
-                        high_corr.append((
-                            corr_matrix.columns[i],
-                            corr_matrix.columns[j],
-                            corr_matrix.iloc[i, j]
-                        ))
+                    if corr_matrix.iloc[i, j] > 0.9:  # type: ignore[operator]  # pandas-stubs: iloc scalar is a broad union
+                        high_corr.append(
+                            (corr_matrix.columns[i], corr_matrix.columns[j], corr_matrix.iloc[i, j])
+                        )
 
             if high_corr:
-                self.suggestions.append(Suggestion(
-                    id="high_correlation",
-                    type=SuggestionType.FEATURE_ENGINEERING,
-                    priority=Priority.LOW,
-                    title=f"{len(high_corr)} highly correlated feature pairs",
-                    description="Features with correlation > 0.9 detected",
-                    impact="Consider removing redundant features to reduce multicollinearity",
-                    parameters={'pairs': high_corr}
-                ))
+                self.suggestions.append(
+                    Suggestion(
+                        id="high_correlation",
+                        type=SuggestionType.FEATURE_ENGINEERING,
+                        priority=Priority.LOW,
+                        title=f"{len(high_corr)} highly correlated feature pairs",
+                        description="Features with correlation > 0.9 detected",
+                        impact="Consider removing redundant features to reduce multicollinearity",
+                        parameters={"pairs": high_corr},
+                    )
+                )
 
     def _check_feature_scaling(self, df: pd.DataFrame):
         """Check if numeric features need scaling."""
@@ -285,15 +315,17 @@ class SuggestionsEngine:
             min_range = ranges[ranges > 0].min() if (ranges > 0).any() else 1
 
             if max_range / min_range > 1000:
-                self.suggestions.append(Suggestion(
-                    id="scaling",
-                    type=SuggestionType.BEST_PRACTICE,
-                    priority=Priority.LOW,
-                    title="Features have different scales",
-                    description=f"Range ratio: {max_range / min_range:.0f}:1",
-                    impact="Apply StandardScaler or MinMaxScaler (AutoXGB does this automatically)",
-                    parameters={'max_range': max_range, 'min_range': min_range}
-                ))
+                self.suggestions.append(
+                    Suggestion(
+                        id="scaling",
+                        type=SuggestionType.BEST_PRACTICE,
+                        priority=Priority.LOW,
+                        title="Features have different scales",
+                        description=f"Range ratio: {max_range / min_range:.0f}:1",
+                        impact="Apply StandardScaler or MinMaxScaler (AutoXGB does this automatically)",
+                        parameters={"max_range": max_range, "min_range": min_range},
+                    )
+                )
 
     def get_suggestions_by_priority(self, priority: Priority) -> List[Suggestion]:
         """Get suggestions filtered by priority."""
@@ -322,7 +354,7 @@ class SuggestionsEngine:
         output = "## 💡 Suggestions\n\n"
 
         # Group by type
-        by_type = {}
+        by_type: Dict[SuggestionType, List[Suggestion]] = {}
         for sug in suggestions:
             if sug.type not in by_type:
                 by_type[sug.type] = []
@@ -333,14 +365,14 @@ class SuggestionsEngine:
             SuggestionType.DATA_QUALITY: "⚠️ Data Quality",
             SuggestionType.FEATURE_ENGINEERING: "🛠️ Feature Engineering",
             SuggestionType.MODEL_OPTIMIZATION: "🎯 Model Optimization",
-            SuggestionType.BEST_PRACTICE: "✨ Best Practices"
+            SuggestionType.BEST_PRACTICE: "✨ Best Practices",
         }
 
         priority_icons = {
             Priority.CRITICAL: "🔴",
             Priority.HIGH: "🟠",
             Priority.MEDIUM: "🟡",
-            Priority.LOW: "🔵"
+            Priority.LOW: "🔵",
         }
 
         for sug_type, sugs in by_type.items():

@@ -53,7 +53,9 @@ class DriftDetector:
 
         # Detect column types
         self.numerical_cols = baseline_data.select_dtypes(include=[np.number]).columns.tolist()
-        self.categorical_cols = baseline_data.select_dtypes(include=["object", "category", "string"]).columns.tolist()
+        self.categorical_cols = baseline_data.select_dtypes(
+            include=["object", "category", "string"]
+        ).columns.tolist()
 
         self.drift_history: List[Dict[str, Any]] = []
 
@@ -76,7 +78,7 @@ class DriftDetector:
         if timestamp is None:
             timestamp = datetime.now()
 
-        results = {
+        results: Dict[str, Any] = {
             "timestamp": timestamp,
             "overall_drift": False,
             "drift_score": 0.0,
@@ -87,6 +89,8 @@ class DriftDetector:
 
         # Check feature drift
         feature_drifts = []
+        p_value: Optional[float]
+        statistic: Optional[float]
 
         # Numerical features
         for col in self.numerical_cols:
@@ -291,13 +295,19 @@ class DriftDetector:
 
         summary_data = []
         for record in self.drift_history:
-            summary_data.append({
-                "timestamp": record["timestamp"],
-                "overall_drift": record["overall_drift"],
-                "drift_score": record["drift_score"],
-                "n_drifted_features": len(record["drifted_features"]),
-                "drifted_features": ", ".join(record["drifted_features"]) if record["drifted_features"] else None,
-            })
+            summary_data.append(
+                {
+                    "timestamp": record["timestamp"],
+                    "overall_drift": record["overall_drift"],
+                    "drift_score": record["drift_score"],
+                    "n_drifted_features": len(record["drifted_features"]),
+                    "drifted_features": (
+                        ", ".join(record["drifted_features"])
+                        if record["drifted_features"]
+                        else None
+                    ),
+                }
+            )
 
         return pd.DataFrame(summary_data)
 
@@ -341,9 +351,9 @@ class DriftDetector:
                 drift_info = results["feature_drift"][feature]
                 sections.append(f"- **{feature}** ({drift_info['type']})")
                 sections.append(f"  - Method: {drift_info['method']}")
-                if drift_info['p_value'] is not None:
+                if drift_info["p_value"] is not None:
                     sections.append(f"  - P-value: {drift_info['p_value']:.4f}")
-                if drift_info['statistic'] is not None:
+                if drift_info["statistic"] is not None:
                     sections.append(f"  - Statistic: {drift_info['statistic']:.4f}")
         else:
             sections.append("### No Feature Drift Detected ✅\n")
@@ -351,8 +361,10 @@ class DriftDetector:
         if results["prediction_drift"] is not None:
             sections.append("### Prediction Drift\n")
             pred_drift = results["prediction_drift"]
-            sections.append(f"- **Drift Detected:** {'⚠️ YES' if pred_drift['drift_detected'] else '✅ NO'}")
-            if pred_drift['p_value'] is not None:
+            sections.append(
+                f"- **Drift Detected:** {'⚠️ YES' if pred_drift['drift_detected'] else '✅ NO'}"
+            )
+            if pred_drift["p_value"] is not None:
                 sections.append(f"- **P-value:** {pred_drift['p_value']:.4f}")
 
         return "\n".join(sections)

@@ -1,6 +1,6 @@
 """Specialized metrics for time-series forecasting."""
 
-from typing import Dict, Optional, Union
+from typing import Dict, Optional, Union, cast
 
 import numpy as np
 import pandas as pd
@@ -40,11 +40,11 @@ class TemporalMetrics:
             MASE score (lower is better, < 1 means better than naive)
         """
         if isinstance(y_true, pd.Series):
-            y_true = y_true.values
+            y_true = cast(np.ndarray, y_true.values)
         if isinstance(y_pred, pd.Series):
-            y_pred = y_pred.values
+            y_pred = cast(np.ndarray, y_pred.values)
         if isinstance(y_train, pd.Series):
-            y_train = y_train.values
+            y_train = cast(np.ndarray, y_train.values)
 
         # Calculate MAE of forecast
         mae_forecast = np.mean(np.abs(y_true - y_pred))
@@ -78,9 +78,9 @@ class TemporalMetrics:
             SMAPE score (0-200%, lower is better)
         """
         if isinstance(y_true, pd.Series):
-            y_true = y_true.values
+            y_true = cast(np.ndarray, y_true.values)
         if isinstance(y_pred, pd.Series):
-            y_pred = y_pred.values
+            y_pred = cast(np.ndarray, y_pred.values)
 
         numerator = np.abs(y_true - y_pred)
         denominator = (np.abs(y_true) + np.abs(y_pred)) / 2
@@ -108,9 +108,9 @@ class TemporalMetrics:
             MAPE score (percentage, lower is better)
         """
         if isinstance(y_true, pd.Series):
-            y_true = y_true.values
+            y_true = cast(np.ndarray, y_true.values)
         if isinstance(y_pred, pd.Series):
-            y_pred = y_pred.values
+            y_pred = cast(np.ndarray, y_pred.values)
 
         # Avoid division by zero
         mask = y_true != 0
@@ -141,11 +141,11 @@ class TemporalMetrics:
             RMSSE score (lower is better, < 1 means better than naive)
         """
         if isinstance(y_true, pd.Series):
-            y_true = y_true.values
+            y_true = cast(np.ndarray, y_true.values)
         if isinstance(y_pred, pd.Series):
-            y_pred = y_pred.values
+            y_pred = cast(np.ndarray, y_pred.values)
         if isinstance(y_train, pd.Series):
-            y_train = y_train.values
+            y_train = cast(np.ndarray, y_train.values)
 
         # Calculate RMSE of forecast
         mse_forecast = np.mean((y_true - y_pred) ** 2)
@@ -182,9 +182,9 @@ class TemporalMetrics:
             Forecast bias
         """
         if isinstance(y_true, pd.Series):
-            y_true = y_true.values
+            y_true = cast(np.ndarray, y_true.values)
         if isinstance(y_pred, pd.Series):
-            y_pred = y_pred.values
+            y_pred = cast(np.ndarray, y_pred.values)
 
         return float(np.mean(y_pred - y_true))
 
@@ -207,11 +207,11 @@ class TemporalMetrics:
             Coverage percentage (0-100%)
         """
         if isinstance(y_true, pd.Series):
-            y_true = y_true.values
+            y_true = cast(np.ndarray, y_true.values)
         if isinstance(lower_bound, pd.Series):
-            lower_bound = lower_bound.values
+            lower_bound = cast(np.ndarray, lower_bound.values)
         if isinstance(upper_bound, pd.Series):
-            upper_bound = upper_bound.values
+            upper_bound = cast(np.ndarray, upper_bound.values)
 
         within_interval = (y_true >= lower_bound) & (y_true <= upper_bound)
         coverage = np.mean(within_interval)

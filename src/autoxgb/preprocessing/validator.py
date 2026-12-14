@@ -82,16 +82,20 @@ class SchemaValidator:
 
         # Check row count
         if len(df) < self.schema.min_rows:
-            errors.append(ValidationError(
-                error_type="row_count",
-                message=f"DataFrame has {len(df)} rows, minimum required is {self.schema.min_rows}"
-            ))
+            errors.append(
+                ValidationError(
+                    error_type="row_count",
+                    message=f"DataFrame has {len(df)} rows, minimum required is {self.schema.min_rows}",
+                )
+            )
 
         if self.schema.max_rows is not None and len(df) > self.schema.max_rows:
-            errors.append(ValidationError(
-                error_type="row_count",
-                message=f"DataFrame has {len(df)} rows, maximum allowed is {self.schema.max_rows}"
-            ))
+            errors.append(
+                ValidationError(
+                    error_type="row_count",
+                    message=f"DataFrame has {len(df)} rows, maximum allowed is {self.schema.max_rows}",
+                )
+            )
 
         # Check for required columns
         schema_cols = {col.name for col in self.schema.columns}
@@ -99,17 +103,20 @@ class SchemaValidator:
 
         missing_cols = schema_cols - df_cols
         if missing_cols:
-            errors.append(ValidationError(
-                error_type="missing_columns",
-                message=f"Missing required columns: {missing_cols}"
-            ))
+            errors.append(
+                ValidationError(
+                    error_type="missing_columns",
+                    message=f"Missing required columns: {missing_cols}",
+                )
+            )
 
         extra_cols = df_cols - schema_cols
         if extra_cols and not self.schema.allow_extra_columns:
-            errors.append(ValidationError(
-                error_type="extra_columns",
-                message=f"Unexpected columns: {extra_cols}"
-            ))
+            errors.append(
+                ValidationError(
+                    error_type="extra_columns", message=f"Unexpected columns: {extra_cols}"
+                )
+            )
 
         # Validate each column
         for col_schema in self.schema.columns:
@@ -147,21 +154,25 @@ class SchemaValidator:
         # Check nullability
         null_count = series.isnull().sum()
         if not schema.nullable and null_count > 0:
-            errors.append(ValidationError(
-                column=schema.name,
-                error_type="null_values",
-                message=f"Column '{schema.name}' has {null_count} null values but is not nullable"
-            ))
+            errors.append(
+                ValidationError(
+                    column=schema.name,
+                    error_type="null_values",
+                    message=f"Column '{schema.name}' has {null_count} null values but is not nullable",
+                )
+            )
 
         # Check uniqueness
         if schema.unique:
             duplicate_count = series.duplicated().sum()
             if duplicate_count > 0:
-                errors.append(ValidationError(
-                    column=schema.name,
-                    error_type="duplicates",
-                    message=f"Column '{schema.name}' has {duplicate_count} duplicate values but must be unique"
-                ))
+                errors.append(
+                    ValidationError(
+                        column=schema.name,
+                        error_type="duplicates",
+                        message=f"Column '{schema.name}' has {duplicate_count} duplicate values but must be unique",
+                    )
+                )
 
         # Check dtype (basic compatibility)
         actual_dtype = str(series.dtype)
@@ -169,31 +180,37 @@ class SchemaValidator:
 
         dtype_compatible = self._check_dtype_compatibility(actual_dtype, expected_dtype)
         if not dtype_compatible:
-            warnings.append(ValidationError(
-                column=schema.name,
-                error_type="dtype_mismatch",
-                message=f"Column '{schema.name}' has dtype '{actual_dtype}', expected '{expected_dtype}'",
-                severity="warning"
-            ))
+            warnings.append(
+                ValidationError(
+                    column=schema.name,
+                    error_type="dtype_mismatch",
+                    message=f"Column '{schema.name}' has dtype '{actual_dtype}', expected '{expected_dtype}'",
+                    severity="warning",
+                )
+            )
 
         # Check range for numeric columns
         if schema.min_value is not None and pd.api.types.is_numeric_dtype(series):
             min_val = series.min()
             if pd.notna(min_val) and min_val < schema.min_value:
-                errors.append(ValidationError(
-                    column=schema.name,
-                    error_type="range_violation",
-                    message=f"Column '{schema.name}' has minimum value {min_val}, below allowed {schema.min_value}"
-                ))
+                errors.append(
+                    ValidationError(
+                        column=schema.name,
+                        error_type="range_violation",
+                        message=f"Column '{schema.name}' has minimum value {min_val}, below allowed {schema.min_value}",
+                    )
+                )
 
         if schema.max_value is not None and pd.api.types.is_numeric_dtype(series):
             max_val = series.max()
             if pd.notna(max_val) and max_val > schema.max_value:
-                errors.append(ValidationError(
-                    column=schema.name,
-                    error_type="range_violation",
-                    message=f"Column '{schema.name}' has maximum value {max_val}, above allowed {schema.max_value}"
-                ))
+                errors.append(
+                    ValidationError(
+                        column=schema.name,
+                        error_type="range_violation",
+                        message=f"Column '{schema.name}' has maximum value {max_val}, above allowed {schema.max_value}",
+                    )
+                )
 
         # Check allowed values
         if schema.allowed_values is not None:
@@ -202,11 +219,13 @@ class SchemaValidator:
             invalid_vals = unique_vals - allowed
             if invalid_vals:
                 sample = list(invalid_vals)[:5]
-                errors.append(ValidationError(
-                    column=schema.name,
-                    error_type="invalid_values",
-                    message=f"Column '{schema.name}' has invalid values: {sample}"
-                ))
+                errors.append(
+                    ValidationError(
+                        column=schema.name,
+                        error_type="invalid_values",
+                        message=f"Column '{schema.name}' has invalid values: {sample}",
+                    )
+                )
 
         return errors, warnings
 
@@ -230,7 +249,9 @@ class SchemaValidator:
             return True
         if actual_lower in bool_types and expected_lower in bool_types:
             return True
-        if any(t in actual_lower for t in ["datetime"]) and any(t in expected_lower for t in ["datetime"]):
+        if any(t in actual_lower for t in ["datetime"]) and any(
+            t in expected_lower for t in ["datetime"]
+        ):
             return True
 
         return False
@@ -275,15 +296,17 @@ class SchemaValidator:
                 if n_unique <= 50:
                     allowed_values = series.dropna().unique().tolist()
 
-            columns.append(ColumnSchema(
-                name=col_name,
-                dtype=dtype,
-                nullable=nullable,
-                unique=unique,
-                min_value=min_value,
-                max_value=max_value,
-                allowed_values=allowed_values,
-            ))
+            columns.append(
+                ColumnSchema(
+                    name=col_name,
+                    dtype=dtype,
+                    nullable=nullable,
+                    unique=unique,
+                    min_value=min_value,
+                    max_value=max_value,
+                    allowed_values=allowed_values,
+                )
+            )
 
         schema = DataSchema(
             columns=columns,

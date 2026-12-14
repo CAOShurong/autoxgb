@@ -1,6 +1,6 @@
 """Automatic temporal feature engineering for time-series."""
 
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -75,7 +75,7 @@ class AutoTemporalFeatures:
         self.selected_lags_: List[int] = []
         self.feature_names_: List[str] = []
 
-    def analyze(self, data: pd.DataFrame) -> Dict[str, any]:
+    def analyze(self, data: pd.DataFrame) -> Dict[str, Any]:
         """Analyze time-series characteristics.
 
         Args:
@@ -232,9 +232,7 @@ class AutoTemporalFeatures:
 
         # 7. Holiday features (if enabled)
         if self.include_holidays and self.holiday_calendar is not None:
-            holiday_features = self.holiday_calendar.generate_features(
-                df[self.timestamp_col]
-            )
+            holiday_features = self.holiday_calendar.generate_features(df[self.timestamp_col])
             for col in holiday_features.columns:
                 df[col] = holiday_features[col].values
 
@@ -322,39 +320,61 @@ class AutoTemporalFeatures:
 
         # Rolling features
         for window in self.rolling_windows:
-            feature_names.extend([
-                f"{self.target_col}_rolling_mean_{window}",
-                f"{self.target_col}_rolling_std_{window}",
-                f"{self.target_col}_rolling_min_{window}",
-                f"{self.target_col}_rolling_max_{window}",
-            ])
+            feature_names.extend(
+                [
+                    f"{self.target_col}_rolling_mean_{window}",
+                    f"{self.target_col}_rolling_std_{window}",
+                    f"{self.target_col}_rolling_min_{window}",
+                    f"{self.target_col}_rolling_max_{window}",
+                ]
+            )
 
         # EMA features
         for span in [7, 14, 30]:
             feature_names.append(f"{self.target_col}_ema_{span}")
 
         # Calendar features
-        feature_names.extend([
-            "day_of_week", "day_of_month", "day_of_year",
-            "week_of_year", "month", "quarter", "year",
-            "is_weekend", "is_month_start", "is_month_end",
-            "is_quarter_start", "is_quarter_end",
-            "is_year_start", "is_year_end",
-        ])
+        feature_names.extend(
+            [
+                "day_of_week",
+                "day_of_month",
+                "day_of_year",
+                "week_of_year",
+                "month",
+                "quarter",
+                "year",
+                "is_weekend",
+                "is_month_start",
+                "is_month_end",
+                "is_quarter_start",
+                "is_quarter_end",
+                "is_year_start",
+                "is_year_end",
+            ]
+        )
 
         # Cyclical features
-        feature_names.extend([
-            "day_of_week_sin", "day_of_week_cos",
-            "month_sin", "month_cos",
-            "day_of_year_sin", "day_of_year_cos",
-        ])
+        feature_names.extend(
+            [
+                "day_of_week_sin",
+                "day_of_week_cos",
+                "month_sin",
+                "month_cos",
+                "day_of_year_sin",
+                "day_of_year_cos",
+            ]
+        )
 
         # Holiday features
         if self.include_holidays:
-            feature_names.extend([
-                "is_holiday", "is_custom_event",
-                "days_to_next_holiday", "days_since_last_holiday",
-                "is_major_holiday",
-            ])
+            feature_names.extend(
+                [
+                    "is_holiday",
+                    "is_custom_event",
+                    "days_to_next_holiday",
+                    "days_since_last_holiday",
+                    "is_major_holiday",
+                ]
+            )
 
         return feature_names

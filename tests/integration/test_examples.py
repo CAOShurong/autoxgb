@@ -20,7 +20,14 @@ ROOT = Path(__file__).resolve().parents[2]
 def test_finance_example_runs(tmp_path, script, expected):
     env = {**os.environ, "OMP_NUM_THREADS": "1", "AUTOXGB_PROGRESS_BAR": "0"}
     result = subprocess.run(
-        [sys.executable, str(ROOT / "examples" / script), "--n-trials", "1", "--workdir", str(tmp_path)],
+        [
+            sys.executable,
+            str(ROOT / "examples" / script),
+            "--n-trials",
+            "1",
+            "--workdir",
+            str(tmp_path),
+        ],
         capture_output=True,
         text=True,
         env=env,

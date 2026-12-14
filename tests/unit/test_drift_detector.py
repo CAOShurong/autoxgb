@@ -12,12 +12,14 @@ def sample_data():
     """Create sample dataset for testing."""
     np.random.seed(42)
 
-    df = pd.DataFrame({
-        "numerical_1": np.random.randn(1000),
-        "numerical_2": np.random.randn(1000) * 10 + 50,
-        "categorical_1": np.random.choice(["A", "B", "C"], 1000),
-        "categorical_2": np.random.choice([f"cat_{i}" for i in range(10)], 1000),
-    })
+    df = pd.DataFrame(
+        {
+            "numerical_1": np.random.randn(1000),
+            "numerical_2": np.random.randn(1000) * 10 + 50,
+            "categorical_1": np.random.choice(["A", "B", "C"], 1000),
+            "categorical_2": np.random.choice([f"cat_{i}" for i in range(10)], 1000),
+        }
+    )
 
     return df
 
@@ -104,18 +106,12 @@ def test_psi_method(sample_data):
 def test_prediction_drift_detection(sample_data):
     """Test prediction drift detection."""
     baseline_predictions = np.random.choice([0, 1], 1000, p=[0.5, 0.5])
-    detector = DriftDetector(
-        baseline_data=sample_data,
-        baseline_predictions=baseline_predictions
-    )
+    detector = DriftDetector(baseline_data=sample_data, baseline_predictions=baseline_predictions)
 
     # Create drifted predictions (different distribution)
     new_predictions = np.random.choice([0, 1], 1000, p=[0.8, 0.2])
 
-    result = detector.detect_drift(
-        new_data=sample_data,
-        new_predictions=new_predictions
-    )
+    result = detector.detect_drift(new_data=sample_data, new_predictions=new_predictions)
 
     assert result["prediction_drift"] is not None
     assert result["prediction_drift"]["drift_detected"]

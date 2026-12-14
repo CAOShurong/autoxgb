@@ -1,5 +1,7 @@
 """Retail and e-commerce domain templates."""
 
+from typing import Any
+
 import numpy as np
 import pandas as pd
 
@@ -123,9 +125,7 @@ class RetailTemplate(DomainTemplate):
 
         if "total_purchases" in df.columns:
             # Higher is better for frequency
-            frequency_score = pd.qcut(
-                df["total_purchases"], q=5, labels=False, duplicates="drop"
-            )
+            frequency_score = pd.qcut(df["total_purchases"], q=5, labels=False, duplicates="drop")
             rfm_components.append(frequency_score)
 
         if "customer_lifetime_value" in df.columns:
@@ -180,7 +180,7 @@ class RetailTemplate(DomainTemplate):
     def _run_compliance_check(
         self,
         check_name: str,
-        model: any,
+        model: Any,
         data: pd.DataFrame,
     ) -> dict:
         """Run retail-specific compliance checks.
@@ -335,7 +335,7 @@ class DemandForecastingTemplate(DomainTemplate):
     def _run_compliance_check(
         self,
         check_name: str,
-        model: any,
+        model: Any,
         data: pd.DataFrame,
     ) -> dict:
         """Run demand forecasting compliance checks.

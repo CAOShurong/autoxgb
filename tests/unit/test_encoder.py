@@ -24,12 +24,14 @@ def test_autoencoder_fit_transform(sample_classification_data):
 
 def test_autoencoder_detects_categorical_columns():
     """Test that categorical columns are detected correctly."""
-    df = pd.DataFrame({
-        "cat_1": ["A", "B", "C", "A", "B"],
-        "cat_2": ["X", "Y", "X", "Y", "X"],
-        "num_1": [1.5, 2.3, 3.1, 4.2, 5.0],
-        "num_2": [10, 20, 30, 40, 50],
-    })
+    df = pd.DataFrame(
+        {
+            "cat_1": ["A", "B", "C", "A", "B"],
+            "cat_2": ["X", "Y", "X", "Y", "X"],
+            "num_1": [1.5, 2.3, 3.1, 4.2, 5.0],
+            "num_2": [10, 20, 30, 40, 50],
+        }
+    )
 
     encoder = AutoEncoder()
     encoder.fit(df)
@@ -42,10 +44,12 @@ def test_autoencoder_detects_categorical_columns():
 
 def test_autoencoder_handles_missing_values():
     """Test missing value imputation."""
-    df = pd.DataFrame({
-        "cat": ["A", "B", None, "A", "B"],
-        "num": [1.0, 2.0, np.nan, 4.0, 5.0],
-    })
+    df = pd.DataFrame(
+        {
+            "cat": ["A", "B", None, "A", "B"],
+            "num": [1.0, 2.0, np.nan, 4.0, 5.0],
+        }
+    )
 
     encoder = AutoEncoder(handle_missing=True)
     X_encoded = encoder.fit_transform(df)
@@ -56,10 +60,12 @@ def test_autoencoder_handles_missing_values():
 
 def test_autoencoder_onehot_encoding():
     """Test one-hot encoding strategy."""
-    df = pd.DataFrame({
-        "category": ["A", "B", "C", "A", "B"] * 20,
-        "value": list(range(100)),
-    })
+    df = pd.DataFrame(
+        {
+            "category": ["A", "B", "C", "A", "B"] * 20,
+            "value": list(range(100)),
+        }
+    )
 
     encoder = AutoEncoder(categorical_strategy="onehot")
     X_encoded = encoder.fit_transform(df)
@@ -72,15 +78,19 @@ def test_autoencoder_onehot_encoding():
 
 def test_autoencoder_transform_unseen_data():
     """Test transforming data with unseen categories."""
-    df_train = pd.DataFrame({
-        "cat": ["A", "B", "A", "B"],
-        "num": [1, 2, 3, 4],
-    })
+    df_train = pd.DataFrame(
+        {
+            "cat": ["A", "B", "A", "B"],
+            "num": [1, 2, 3, 4],
+        }
+    )
 
-    df_test = pd.DataFrame({
-        "cat": ["A", "C"],  # C is unseen
-        "num": [5, 6],
-    })
+    df_test = pd.DataFrame(
+        {
+            "cat": ["A", "C"],  # C is unseen
+            "num": [5, 6],
+        }
+    )
 
     encoder = AutoEncoder(categorical_strategy="onehot")
     encoder.fit(df_train)
@@ -93,9 +103,11 @@ def test_autoencoder_transform_unseen_data():
 
 def test_autoencoder_scaling_strategies():
     """Test different numerical scaling strategies."""
-    df = pd.DataFrame({
-        "num": [1, 2, 3, 100, 200],
-    })
+    df = pd.DataFrame(
+        {
+            "num": [1, 2, 3, 100, 200],
+        }
+    )
 
     # Test standard scaling
     encoder_std = AutoEncoder(numerical_strategy="standard")

@@ -1,5 +1,7 @@
 """Logistics and supply chain domain templates."""
 
+from typing import Any
+
 import numpy as np
 import pandas as pd
 
@@ -113,9 +115,7 @@ class LogisticsTemplate(DomainTemplate):
                 ((df["time_of_day"] >= 7) & (df["time_of_day"] <= 9))
                 | ((df["time_of_day"] >= 17) & (df["time_of_day"] <= 19))
             ).astype(int)
-            df["off_peak"] = (
-                (df["time_of_day"] < 6) | (df["time_of_day"] > 20)
-            ).astype(int)
+            df["off_peak"] = ((df["time_of_day"] < 6) | (df["time_of_day"] > 20)).astype(int)
 
         # Delivery priority
         if "delivery_priority" in df.columns:
@@ -179,7 +179,7 @@ class LogisticsTemplate(DomainTemplate):
     def _run_compliance_check(
         self,
         check_name: str,
-        model: any,
+        model: Any,
         data: pd.DataFrame,
     ) -> dict:
         """Run logistics-specific compliance checks.
@@ -284,15 +284,11 @@ class SupplyChainTemplate(DomainTemplate):
             df["low_stock"] = (df["current_stock"] < 10).astype(int)
 
             if "reorder_point" in df.columns:
-                df["below_reorder_point"] = (df["current_stock"] < df["reorder_point"]).astype(
-                    int
-                )
+                df["below_reorder_point"] = (df["current_stock"] < df["reorder_point"]).astype(int)
                 df["stock_buffer"] = df["current_stock"] - df["reorder_point"]
 
             if "safety_stock" in df.columns:
-                df["below_safety_stock"] = (df["current_stock"] < df["safety_stock"]).astype(
-                    int
-                )
+                df["below_safety_stock"] = (df["current_stock"] < df["safety_stock"]).astype(int)
 
         # Lead time risk
         if "lead_time_days" in df.columns:
@@ -338,7 +334,7 @@ class SupplyChainTemplate(DomainTemplate):
     def _run_compliance_check(
         self,
         check_name: str,
-        model: any,
+        model: Any,
         data: pd.DataFrame,
     ) -> dict:
         """Run supply chain compliance checks.

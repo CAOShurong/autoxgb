@@ -8,9 +8,9 @@ import numpy as np
 import pandas as pd
 
 # Create sample sales data
-dates = pd.date_range(start='2023-01-01', periods=365, freq='D')
+dates = pd.date_range(start="2023-01-01", periods=365, freq="D")
 sales = 100 + np.arange(365) * 0.1 + 20 * np.sin(2 * np.pi * np.arange(365) / 7)
-sales_data = pd.DataFrame({'date': dates, 'sales': sales})
+sales_data = pd.DataFrame({"date": dates, "sales": sales})
 
 print("=" * 60)
 print("AutoXGBoost Temporal Forecasting - Quick Start")
@@ -22,17 +22,13 @@ print("-" * 60)
 
 from autoxgb import AutoXGBTrainer
 
-trainer = AutoXGBTrainer(task='forecasting')
+trainer = AutoXGBTrainer(task="forecasting")
 trainer.fit_temporal(
-    data=sales_data,
-    timestamp_col='date',
-    target_col='sales',
-    horizon=30,
-    frequency='D'
+    data=sales_data, timestamp_col="date", target_col="sales", horizon=30, frequency="D"
 )
 
 forecast = trainer.predict_temporal(steps=30, return_intervals=True)
-print(f"✅ Forecast generated for next 30 days")
+print("✅ Forecast generated for next 30 days")
 print(f"   Avg prediction: {forecast['point_forecast'].mean():.2f}")
 
 
@@ -42,11 +38,11 @@ print("-" * 60)
 
 from autoxgb import TemporalForecaster
 
-forecaster = TemporalForecaster(horizon=7, frequency='D')
-forecaster.fit(data=sales_data, timestamp_col='date', target_col='sales')
+forecaster = TemporalForecaster(horizon=7, frequency="D")
+forecaster.fit(data=sales_data, timestamp_col="date", target_col="sales")
 
 forecast_7d = forecaster.predict(steps=7, return_intervals=True)
-print(f"✅ 7-day forecast generated")
+print("✅ 7-day forecast generated")
 print(f"   Day 1: {forecast_7d['point_forecast'][0]:.2f}")
 print(f"   Day 7: {forecast_7d['point_forecast'][6]:.2f}")
 
@@ -57,9 +53,11 @@ print("-" * 60)
 
 from autoxgb import TemporalForecaster
 
-quick_forecast = TemporalForecaster(horizon=14, frequency='D').fit(
-    data=sales_data, timestamp_col='date', target_col='sales'
-).predict(steps=14)
+quick_forecast = (
+    TemporalForecaster(horizon=14, frequency="D")
+    .fit(data=sales_data, timestamp_col="date", target_col="sales")
+    .predict(steps=14)
+)
 
 print(f"✅ 14-day forecast: {quick_forecast[:3]}...")
 

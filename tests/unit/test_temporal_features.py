@@ -13,10 +13,7 @@ def simple_timeseries():
     np.random.seed(42)
     n = 100
     dates = pd.date_range("2024-01-01", periods=n, freq="D")
-    df = pd.DataFrame({
-        "date": dates,
-        "sales": 100 + 0.5 * np.arange(n) + np.random.randn(n) * 5
-    })
+    df = pd.DataFrame({"date": dates, "sales": 100 + 0.5 * np.arange(n) + np.random.randn(n) * 5})
     return df
 
 
@@ -32,10 +29,7 @@ def seasonal_timeseries():
     trend = 100 + 0.5 * t
     noise = np.random.randn(n) * 3
 
-    df = pd.DataFrame({
-        "timestamp": dates,
-        "value": trend + seasonal + noise
-    })
+    df = pd.DataFrame({"timestamp": dates, "value": trend + seasonal + noise})
     return df
 
 
@@ -45,10 +39,7 @@ def hourly_timeseries():
     np.random.seed(42)
     n = 168  # One week of hourly data
     dates = pd.date_range("2024-01-01", periods=n, freq="H")
-    df = pd.DataFrame({
-        "datetime": dates,
-        "metric": 50 + np.random.randn(n) * 10
-    })
+    df = pd.DataFrame({"datetime": dates, "metric": 50 + np.random.randn(n) * 10})
     return df
 
 
@@ -57,10 +48,7 @@ class TestAutoTemporalFeatures:
 
     def test_initialization_default(self):
         """Test default initialization."""
-        fe = AutoTemporalFeatures(
-            timestamp_col="date",
-            target_col="sales"
-        )
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales")
 
         assert fe.timestamp_col == "date"
         assert fe.target_col == "sales"
@@ -81,7 +69,7 @@ class TestAutoTemporalFeatures:
             rolling_windows=[6, 12, 24],
             include_holidays=False,
             country="UK",
-            seasonal_period=24
+            seasonal_period=24,
         )
 
         assert fe.frequency == "H"
@@ -93,10 +81,7 @@ class TestAutoTemporalFeatures:
 
     def test_analyze(self, seasonal_timeseries):
         """Test analyze method."""
-        fe = AutoTemporalFeatures(
-            timestamp_col="timestamp",
-            target_col="value"
-        )
+        fe = AutoTemporalFeatures(timestamp_col="timestamp", target_col="value")
 
         analysis = fe.analyze(seasonal_timeseries)
 
@@ -112,10 +97,7 @@ class TestAutoTemporalFeatures:
 
     def test_fit(self, simple_timeseries):
         """Test fit method."""
-        fe = AutoTemporalFeatures(
-            timestamp_col="date",
-            target_col="sales"
-        )
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales")
 
         fe.fit(simple_timeseries)
 
@@ -126,10 +108,7 @@ class TestAutoTemporalFeatures:
 
     def test_fit_with_seasonal_data(self, seasonal_timeseries):
         """Test fit with seasonal data."""
-        fe = AutoTemporalFeatures(
-            timestamp_col="timestamp",
-            target_col="value"
-        )
+        fe = AutoTemporalFeatures(timestamp_col="timestamp", target_col="value")
 
         fe.fit(seasonal_timeseries)
 
@@ -139,21 +118,14 @@ class TestAutoTemporalFeatures:
 
     def test_transform_without_fit_raises_error(self, simple_timeseries):
         """Test transform without fit raises error."""
-        fe = AutoTemporalFeatures(
-            timestamp_col="date",
-            target_col="sales"
-        )
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales")
 
         with pytest.raises(ValueError, match="not fitted"):
             fe.transform(simple_timeseries)
 
     def test_transform_creates_lag_features(self, simple_timeseries):
         """Test transform creates lag features."""
-        fe = AutoTemporalFeatures(
-            timestamp_col="date",
-            target_col="sales",
-            max_lags=7
-        )
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales", max_lags=7)
 
         fe.fit(simple_timeseries)
         df_transformed = fe.transform(simple_timeseries)
@@ -171,11 +143,7 @@ class TestAutoTemporalFeatures:
 
     def test_transform_creates_rolling_features(self, simple_timeseries):
         """Test transform creates rolling features."""
-        fe = AutoTemporalFeatures(
-            timestamp_col="date",
-            target_col="sales",
-            rolling_windows=[7, 14]
-        )
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales", rolling_windows=[7, 14])
 
         fe.fit(simple_timeseries)
         df_transformed = fe.transform(simple_timeseries)
@@ -188,10 +156,7 @@ class TestAutoTemporalFeatures:
 
     def test_transform_creates_ema_features(self, simple_timeseries):
         """Test transform creates EMA features."""
-        fe = AutoTemporalFeatures(
-            timestamp_col="date",
-            target_col="sales"
-        )
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales")
 
         fe.fit(simple_timeseries)
         df_transformed = fe.transform(simple_timeseries)
@@ -203,19 +168,23 @@ class TestAutoTemporalFeatures:
 
     def test_transform_creates_calendar_features(self, simple_timeseries):
         """Test transform creates calendar features."""
-        fe = AutoTemporalFeatures(
-            timestamp_col="date",
-            target_col="sales"
-        )
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales")
 
         fe.fit(simple_timeseries)
         df_transformed = fe.transform(simple_timeseries)
 
         # Check calendar features
         calendar_features = [
-            "day_of_week", "day_of_month", "day_of_year",
-            "week_of_year", "month", "quarter", "year",
-            "is_weekend", "is_month_start", "is_month_end"
+            "day_of_week",
+            "day_of_month",
+            "day_of_year",
+            "week_of_year",
+            "month",
+            "quarter",
+            "year",
+            "is_weekend",
+            "is_month_start",
+            "is_month_end",
         ]
 
         for feature in calendar_features:
@@ -223,10 +192,7 @@ class TestAutoTemporalFeatures:
 
     def test_transform_creates_cyclical_features(self, simple_timeseries):
         """Test transform creates cyclical features."""
-        fe = AutoTemporalFeatures(
-            timestamp_col="date",
-            target_col="sales"
-        )
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales")
 
         fe.fit(simple_timeseries)
         df_transformed = fe.transform(simple_timeseries)
@@ -239,11 +205,7 @@ class TestAutoTemporalFeatures:
 
     def test_transform_creates_holiday_features(self, simple_timeseries):
         """Test transform creates holiday features."""
-        fe = AutoTemporalFeatures(
-            timestamp_col="date",
-            target_col="sales",
-            include_holidays=True
-        )
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales", include_holidays=True)
 
         fe.fit(simple_timeseries)
         df_transformed = fe.transform(simple_timeseries)
@@ -256,11 +218,7 @@ class TestAutoTemporalFeatures:
 
     def test_transform_without_holidays(self, simple_timeseries):
         """Test transform without holiday features."""
-        fe = AutoTemporalFeatures(
-            timestamp_col="date",
-            target_col="sales",
-            include_holidays=False
-        )
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales", include_holidays=False)
 
         fe.fit(simple_timeseries)
         df_transformed = fe.transform(simple_timeseries)
@@ -271,10 +229,7 @@ class TestAutoTemporalFeatures:
 
     def test_fit_transform(self, simple_timeseries):
         """Test fit_transform convenience method."""
-        fe = AutoTemporalFeatures(
-            timestamp_col="date",
-            target_col="sales"
-        )
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales")
 
         df_transformed = fe.fit_transform(simple_timeseries)
 
@@ -285,10 +240,7 @@ class TestAutoTemporalFeatures:
 
     def test_get_feature_names(self, simple_timeseries):
         """Test get_feature_names method."""
-        fe = AutoTemporalFeatures(
-            timestamp_col="date",
-            target_col="sales"
-        )
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales")
 
         fe.fit(simple_timeseries)
         feature_names = fe.get_feature_names()
@@ -304,21 +256,14 @@ class TestAutoTemporalFeatures:
 
     def test_get_feature_names_without_fit_raises_error(self):
         """Test get_feature_names without fit raises error."""
-        fe = AutoTemporalFeatures(
-            timestamp_col="date",
-            target_col="sales"
-        )
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales")
 
         with pytest.raises(ValueError, match="not fitted"):
             fe.get_feature_names()
 
     def test_hourly_frequency_features(self, hourly_timeseries):
         """Test features for hourly frequency."""
-        fe = AutoTemporalFeatures(
-            timestamp_col="datetime",
-            target_col="metric",
-            frequency="H"
-        )
+        fe = AutoTemporalFeatures(timestamp_col="datetime", target_col="metric", frequency="H")
 
         df_transformed = fe.fit_transform(hourly_timeseries)
 
@@ -332,10 +277,7 @@ class TestAutoTemporalFeatures:
 
     def test_cyclical_encoding_properties(self, simple_timeseries):
         """Test cyclical encoding mathematical properties."""
-        fe = AutoTemporalFeatures(
-            timestamp_col="date",
-            target_col="sales"
-        )
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales")
 
         df_transformed = fe.fit_transform(simple_timeseries)
 
@@ -351,10 +293,7 @@ class TestAutoTemporalFeatures:
 
     def test_is_weekend_feature(self, simple_timeseries):
         """Test is_weekend feature correctness."""
-        fe = AutoTemporalFeatures(
-            timestamp_col="date",
-            target_col="sales"
-        )
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales")
 
         df_transformed = fe.fit_transform(simple_timeseries)
 
@@ -364,18 +303,11 @@ class TestAutoTemporalFeatures:
 
         # Should be 1 for Saturday (5) and Sunday (6), 0 otherwise
         expected_weekend = (day_of_week >= 5).astype(int)
-        pd.testing.assert_series_equal(
-            is_weekend,
-            expected_weekend,
-            check_names=False
-        )
+        pd.testing.assert_series_equal(is_weekend, expected_weekend, check_names=False)
 
     def test_decomposition_features(self, seasonal_timeseries):
         """Test seasonal decomposition features."""
-        fe = AutoTemporalFeatures(
-            timestamp_col="timestamp",
-            target_col="value"
-        )
+        fe = AutoTemporalFeatures(timestamp_col="timestamp", target_col="value")
 
         df_transformed = fe.fit_transform(seasonal_timeseries)
 
@@ -384,7 +316,7 @@ class TestAutoTemporalFeatures:
         potential_features = [
             f"{fe.target_col}_trend",
             f"{fe.target_col}_seasonal",
-            f"{fe.target_col}_residual"
+            f"{fe.target_col}_residual",
         ]
 
         # At least check they don't cause errors if present
@@ -394,15 +326,14 @@ class TestAutoTemporalFeatures:
 
     def test_string_timestamp_conversion(self):
         """Test automatic timestamp conversion from string."""
-        df = pd.DataFrame({
-            "date": ["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-04"],
-            "value": [10, 20, 30, 40]
-        })
-
-        fe = AutoTemporalFeatures(
-            timestamp_col="date",
-            target_col="value"
+        df = pd.DataFrame(
+            {
+                "date": ["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-04"],
+                "value": [10, 20, 30, 40],
+            }
         )
+
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="value")
 
         df_transformed = fe.fit_transform(df)
 
@@ -415,15 +346,9 @@ class TestAutoTemporalFeatures:
         dates = pd.date_range("2024-01-01", periods=10, freq="D")
         shuffled_dates = dates[np.random.permutation(len(dates))]
 
-        df = pd.DataFrame({
-            "date": shuffled_dates,
-            "value": np.random.randn(10)
-        })
+        df = pd.DataFrame({"date": shuffled_dates, "value": np.random.randn(10)})
 
-        fe = AutoTemporalFeatures(
-            timestamp_col="date",
-            target_col="value"
-        )
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="value")
 
         df_transformed = fe.fit_transform(df)
 
@@ -433,9 +358,7 @@ class TestAutoTemporalFeatures:
     def test_custom_rolling_windows(self, simple_timeseries):
         """Test custom rolling windows."""
         fe = AutoTemporalFeatures(
-            timestamp_col="date",
-            target_col="sales",
-            rolling_windows=[3, 5, 10]
+            timestamp_col="date", target_col="sales", rolling_windows=[3, 5, 10]
         )
 
         df_transformed = fe.fit_transform(simple_timeseries)
@@ -449,15 +372,15 @@ class TestAutoTemporalFeatures:
         """Test with different seasonal periods."""
         for period in [7, 12, 24]:
             n = period * 10
-            df = pd.DataFrame({
-                "date": pd.date_range("2024-01-01", periods=n, freq="D"),
-                "value": np.random.randn(n)
-            })
+            df = pd.DataFrame(
+                {
+                    "date": pd.date_range("2024-01-01", periods=n, freq="D"),
+                    "value": np.random.randn(n),
+                }
+            )
 
             fe = AutoTemporalFeatures(
-                timestamp_col="date",
-                target_col="value",
-                seasonal_period=period
+                timestamp_col="date", target_col="value", seasonal_period=period
             )
 
             df_transformed = fe.fit_transform(df)
@@ -468,10 +391,7 @@ class TestAutoTemporalFeatures:
 
     def test_feature_count(self, simple_timeseries):
         """Test that many features are generated."""
-        fe = AutoTemporalFeatures(
-            timestamp_col="date",
-            target_col="sales"
-        )
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales")
 
         df_transformed = fe.fit_transform(simple_timeseries)
 
@@ -484,11 +404,7 @@ class TestAutoTemporalFeatures:
 
     def test_no_data_leakage_in_lags(self, simple_timeseries):
         """Test that lags don't cause data leakage."""
-        fe = AutoTemporalFeatures(
-            timestamp_col="date",
-            target_col="sales",
-            max_lags=5
-        )
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="sales", max_lags=5)
 
         df_transformed = fe.fit_transform(simple_timeseries)
 
@@ -500,15 +416,14 @@ class TestAutoTemporalFeatures:
 
     def test_ema_short_series_handling(self):
         """Test EMA handling for short series."""
-        short_df = pd.DataFrame({
-            "date": pd.date_range("2024-01-01", periods=10, freq="D"),
-            "value": np.random.randn(10)
-        })
-
-        fe = AutoTemporalFeatures(
-            timestamp_col="date",
-            target_col="value"
+        short_df = pd.DataFrame(
+            {
+                "date": pd.date_range("2024-01-01", periods=10, freq="D"),
+                "value": np.random.randn(10),
+            }
         )
+
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="value")
 
         df_transformed = fe.fit_transform(short_df)
 

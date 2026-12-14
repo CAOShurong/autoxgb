@@ -13,6 +13,7 @@ import uuid
 
 class StepType(str, Enum):
     """Types of pipeline steps."""
+
     LOAD_DATA = "load_data"
     PREPROCESS = "preprocess"
     FEATURE_ENGINEERING = "feature_engineering"
@@ -27,6 +28,7 @@ class StepType(str, Enum):
 
 class StepStatus(str, Enum):
     """Status of a pipeline step."""
+
     PENDING = "pending"
     RUNNING = "running"
     COMPLETED = "completed"
@@ -36,6 +38,7 @@ class StepStatus(str, Enum):
 
 class PipelineStatus(str, Enum):
     """Status of a pipeline."""
+
     DRAFT = "draft"
     READY = "ready"
     RUNNING = "running"
@@ -47,6 +50,7 @@ class PipelineStatus(str, Enum):
 @dataclass
 class StepResult:
     """Result of a step execution."""
+
     status: StepStatus
     output: Any = None
     error: Optional[str] = None
@@ -59,6 +63,7 @@ class StepResult:
 @dataclass
 class PipelineStep:
     """A single step in a pipeline."""
+
     id: str
     name: str
     step_type: StepType
@@ -82,13 +87,21 @@ class PipelineStep:
             "description": self.description,
             "optional": self.optional,
             "status": self.status.value,
-            "result": {
-                "status": self.result.status.value,
-                "output": str(self.result.output)[:500] if self.result and self.result.output else None,
-                "error": self.result.error,
-                "duration_seconds": self.result.duration_seconds,
-                "metrics": self.result.metrics,
-            } if self.result else None,
+            "result": (
+                {
+                    "status": self.result.status.value,
+                    "output": (
+                        str(self.result.output)[:500]
+                        if self.result and self.result.output
+                        else None
+                    ),
+                    "error": self.result.error,
+                    "duration_seconds": self.result.duration_seconds,
+                    "metrics": self.result.metrics,
+                }
+                if self.result
+                else None
+            ),
         }
 
     @classmethod
@@ -108,6 +121,7 @@ class PipelineStep:
 @dataclass
 class Pipeline:
     """A complete pipeline definition."""
+
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
     name: str = ""
     description: str = ""
@@ -184,7 +198,7 @@ class Pipeline:
         """Get steps in execution order (topological sort)."""
         # Build dependency graph
         in_degree = {s.id: len(s.depends_on) for s in self.steps}
-        dependents = {s.id: [] for s in self.steps}
+        dependents: Dict[str, List[str]] = {s.id: [] for s in self.steps}
 
         for step in self.steps:
             for dep_id in step.depends_on:
@@ -197,9 +211,9 @@ class Pipeline:
 
         while queue:
             step_id = queue.pop(0)
-            step = self.get_step(step_id)
-            if step:
-                order.append(step)
+            next_step = self.get_step(step_id)
+            if next_step:
+                order.append(next_step)
 
             for dependent_id in dependents.get(step_id, []):
                 in_degree[dependent_id] -= 1
@@ -248,6 +262,7 @@ class Pipeline:
 @dataclass
 class PipelineRun:
     """A single execution of a pipeline."""
+
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
     pipeline_id: str = ""
     pipeline_name: str = ""
@@ -272,7 +287,8 @@ class PipelineRun:
             return 0.0
 
         completed = sum(
-            1 for r in self.step_results.values()
+            1
+            for r in self.step_results.values()
             if r.status in (StepStatus.COMPLETED, StepStatus.SKIPPED)
         )
         return (completed / len(self.step_results)) * 100

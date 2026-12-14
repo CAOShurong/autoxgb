@@ -12,13 +12,15 @@ def sample_data():
     """Create sample dataset for testing."""
     np.random.seed(42)
 
-    df = pd.DataFrame({
-        "numerical_1": np.random.randn(1000),
-        "numerical_2": np.random.randn(1000) * 10 + 50,
-        "categorical_1": np.random.choice(["A", "B", "C"], 1000),
-        "categorical_2": np.random.choice([f"cat_{i}" for i in range(100)], 1000),
-        "target": np.random.choice([0, 1], 1000),
-    })
+    df = pd.DataFrame(
+        {
+            "numerical_1": np.random.randn(1000),
+            "numerical_2": np.random.randn(1000) * 10 + 50,
+            "categorical_1": np.random.choice(["A", "B", "C"], 1000),
+            "categorical_2": np.random.choice([f"cat_{i}" for i in range(100)], 1000),
+            "target": np.random.choice([0, 1], 1000),
+        }
+    )
 
     # Introduce some missing values
     df.loc[df.index[:50], "numerical_1"] = np.nan
@@ -232,10 +234,12 @@ def test_single_column_dataframe():
 
 def test_perfect_quality_data():
     """Test with perfect quality data (no missing, no duplicates)."""
-    df = pd.DataFrame({
-        "col1": range(100),
-        "col2": range(100, 200),
-    })
+    df = pd.DataFrame(
+        {
+            "col1": range(100),
+            "col2": range(100, 200),
+        }
+    )
 
     diagnostics = DatasetDiagnostics(df)
     results = diagnostics.analyze()

@@ -58,11 +58,7 @@ class TestSeasonalityDetector:
 
     def test_initialization_custom(self):
         """Test custom initialization."""
-        detector = SeasonalityDetector(
-            min_period=4,
-            max_period=50,
-            significance_level=0.01
-        )
+        detector = SeasonalityDetector(min_period=4, max_period=50, significance_level=0.01)
         assert detector.min_period == 4
         assert detector.max_period == 50
         assert detector.significance_level == 0.01

@@ -102,7 +102,9 @@ class ModelEvaluator:
         n_classes = len(np.unique(y_true))
         average = "binary" if n_classes == 2 else "weighted"
 
-        metrics["precision"] = float(precision_score(y_true, y_pred, average=average, zero_division=0))
+        metrics["precision"] = float(
+            precision_score(y_true, y_pred, average=average, zero_division=0)
+        )
         metrics["recall"] = float(recall_score(y_true, y_pred, average=average, zero_division=0))
         metrics["f1_score"] = float(f1_score(y_true, y_pred, average=average, zero_division=0))
 
@@ -135,9 +137,7 @@ class ModelEvaluator:
 
         return metrics
 
-    def evaluate_regression(
-        self, y_true: np.ndarray, y_pred: np.ndarray
-    ) -> Dict[str, float]:
+    def evaluate_regression(self, y_true: np.ndarray, y_pred: np.ndarray) -> Dict[str, float]:
         """
         Calculate regression metrics.
 

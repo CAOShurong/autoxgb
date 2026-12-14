@@ -44,18 +44,29 @@ async def main(path: str, target: str, time_column: str | None) -> None:
     print("LangChain tools:", ", ".join(sorted(tools)))
 
     profile = _unwrap(await tools["profile_dataset"].ainvoke({"path": path, "target": target}))
-    print(f"\nprofile: {profile['n_rows']} rows, suggested task "
-          f"{profile['target']['suggested_task']}, time columns {profile['likely_time_columns']}")
+    print(
+        f"\nprofile: {profile['n_rows']} rows, suggested task "
+        f"{profile['target']['suggested_task']}, time columns {profile['likely_time_columns']}"
+    )
 
     job = _unwrap(
         await tools["train_model"].ainvoke(
-            {"path": path, "target": target, "time_column": time_column,
-             "n_trials": 5, "wait_seconds": 300}
+            {
+                "path": path,
+                "target": target,
+                "time_column": time_column,
+                "n_trials": 5,
+                "wait_seconds": 300,
+            }
         )
     )
     # Each MCP call through the adapter opens a fresh stdio session, so the job must
     # finish inside wait_seconds; the model is persisted in the workspace either way.
-    print("train_model:", job["status"], json.dumps((job.get("result") or {}).get("metrics", {}), indent=None)[:200])
+    print(
+        "train_model:",
+        job["status"],
+        json.dumps((job.get("result") or {}).get("metrics", {}), indent=None)[:200],
+    )
     if job["status"] != "completed":
         raise SystemExit(job.get("error") or "training did not finish within wait_seconds")
     model_id = job["result"]["model_id"]

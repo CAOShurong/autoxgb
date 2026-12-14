@@ -1,6 +1,6 @@
 """Time-series decomposition methods."""
 
-from typing import Dict, Optional, Union
+from typing import Dict, Optional, Union, cast
 
 import numpy as np
 import pandas as pd
@@ -51,14 +51,14 @@ class TimeSeriesDecomposer:
         self.model = model
 
         # Store last decomposition for reseasonalize
-        self._last_seasonal: Optional[Union[pd.Series, np.ndarray]] = None
+        self._last_seasonal: Optional[pd.Series] = None
         self._last_data_length: Optional[int] = None
 
     def decompose(
         self,
         data: Union[pd.Series, np.ndarray],
         period: Optional[int] = None,
-    ) -> Dict[str, Union[pd.Series, np.ndarray]]:
+    ) -> Dict[str, pd.Series]:
         """Decompose time-series into components.
 
         Args:
@@ -242,9 +242,7 @@ class TimeSeriesDecomposer:
 
         # Seasonal strength = 1 - Var(Residual) / Var(Seasonal + Residual)
         var_residual = np.var(components["residual"].dropna())
-        var_seasonal_residual = np.var(
-            (components["seasonal"] + components["residual"]).dropna()
-        )
+        var_seasonal_residual = np.var((components["seasonal"] + components["residual"]).dropna())
 
         if var_seasonal_residual == 0:
             return 0.0
@@ -306,7 +304,7 @@ class TimeSeriesDecomposer:
             deseasonalized = data / components["seasonal"]
 
         if was_array:
-            return deseasonalized.values
+            return cast(np.ndarray, deseasonalized.values)
         return deseasonalized
 
     def reseasonalize(
@@ -340,12 +338,12 @@ class TimeSeriesDecomposer:
             # Try to use the available seasonal component
             # by repeating or truncating as needed
             if len(data) < len(self._last_seasonal):
-                seasonal = self._last_seasonal[:len(data)]
+                seasonal = self._last_seasonal[: len(data)]
             else:
                 # Repeat seasonal pattern
                 n_repeats = int(np.ceil(len(data) / len(self._last_seasonal)))
                 seasonal = pd.concat([self._last_seasonal] * n_repeats, ignore_index=True)
-                seasonal = seasonal[:len(data)]
+                seasonal = seasonal[: len(data)]
         else:
             seasonal = self._last_seasonal
 
@@ -357,5 +355,5 @@ class TimeSeriesDecomposer:
             reseasonalized = data * seasonal
 
         if was_array:
-            return reseasonalized.values
+            return cast(np.ndarray, reseasonalized.values)
         return reseasonalized

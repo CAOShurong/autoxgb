@@ -83,7 +83,7 @@ class DomainTemplate(ABC):
         Returns:
             Validation results with warnings and errors
         """
-        results = {
+        results: Dict[str, Any] = {
             "valid": True,
             "errors": [],
             "warnings": [],
@@ -95,17 +95,13 @@ class DomainTemplate(ABC):
         missing_required = set(self.required_features) - set(data.columns)
         if missing_required:
             results["valid"] = False
-            results["errors"].append(
-                f"Missing required features: {', '.join(missing_required)}"
-            )
+            results["errors"].append(f"Missing required features: {', '.join(missing_required)}")
             results["missing_required"] = list(missing_required)
 
         # Check optional features
         missing_optional = set(self.optional_features) - set(data.columns)
         if missing_optional:
-            results["warnings"].append(
-                f"Missing optional features: {', '.join(missing_optional)}"
-            )
+            results["warnings"].append(f"Missing optional features: {', '.join(missing_optional)}")
             results["missing_optional"] = list(missing_optional)
 
         return results
@@ -136,7 +132,7 @@ class DomainTemplate(ABC):
         Returns:
             Compliance check results
         """
-        results = {
+        results: Dict[str, Any] = {
             "compliant": True,
             "checks": [],
             "violations": [],

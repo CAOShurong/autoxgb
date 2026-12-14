@@ -102,7 +102,8 @@ class TemporalForecaster:
         # Get feature columns (exclude target and timestamp)
         temporal_feature_names = self.temporal_features.get_feature_names()
         self.feature_cols_ = [
-            col for col in temporal_feature_names
+            col
+            for col in temporal_feature_names
             if col in data_engineered.columns and col != target_col
         ]
 
@@ -119,9 +120,7 @@ class TemporalForecaster:
             self.feature_cols_ = [c for c in self.feature_cols_ if X_all[c].notna().mean() >= 0.8]
             X = X_all[self.feature_cols_].dropna()
         if len(X) == 0 or not self.feature_cols_:
-            raise ValueError(
-                f"Series too short ({len(data)} rows) to build temporal features"
-            )
+            raise ValueError(f"Series too short ({len(data)} rows) to build temporal features")
         y = data_engineered.loc[X.index, target_col]
 
         X = self._coerce_numeric(X)
@@ -176,8 +175,23 @@ class TemporalForecaster:
                 - lower_bound: Lower bound of interval
                 - upper_bound: Upper bound of interval
         """
-        if not self.is_fitted_:
+        if (
+            not self.is_fitted_
+            or self.temporal_features is None
+            or self.model_point is None
+            or self.model_lower is None
+            or self.model_upper is None
+            or self.timestamp_col_ is None
+            or self._last_train_data is None
+        ):
             raise ValueError("Forecaster not fitted. Call fit() first.")
+        temporal_features = self.temporal_features
+        model_point, model_lower, model_upper = (
+            self.model_point,
+            self.model_lower,
+            self.model_upper,
+        )
+        timestamp_col: str = self.timestamp_col_
 
         # Use last training data if no data provided
         if last_data is None:
@@ -192,7 +206,7 @@ class TemporalForecaster:
 
         working_data = last_data.copy()
         working_data[self.timestamp_col_] = pd.to_datetime(working_data[self.timestamp_col_])
-        working_data = working_data.sort_values(self.timestamp_col_).reset_index(drop=True)
+        working_data = working_data.sort_values(timestamp_col).reset_index(drop=True)
         future_timestamps = self._future_timestamps(working_data[self.timestamp_col_], steps)
 
         # Recursive forecasting: append the next timestamp with an unknown
@@ -200,23 +214,25 @@ class TemporalForecaster:
         # (so training and prediction features cannot drift apart), predict,
         # then feed the prediction back in as history for the next step.
         for i, future_ts in enumerate(future_timestamps):
-            new_row = pd.DataFrame({
-                self.timestamp_col_: [future_ts],
-                self.target_col_: [np.nan],
-            })
+            new_row = pd.DataFrame(
+                {
+                    self.timestamp_col_: [future_ts],
+                    self.target_col_: [np.nan],
+                }
+            )
             if exog_future is not None and i < len(exog_future):
                 for col in self.exog_cols_:
                     if col in exog_future.columns:
                         new_row[col] = exog_future.iloc[i][col]
             working_data = pd.concat([working_data, new_row], ignore_index=True)
 
-            engineered = self.temporal_features.transform(working_data)
+            engineered = temporal_features.transform(working_data)
             features = self._coerce_numeric(engineered[self.feature_cols_].iloc[[-1]])
             features = features.astype(float)
 
-            point = float(self.model_point.predict(features)[0])
-            lower = float(self.model_lower.predict(features)[0])
-            upper = float(self.model_upper.predict(features)[0])
+            point = float(model_point.predict(features)[0])
+            lower = float(model_lower.predict(features)[0])
+            upper = float(model_upper.predict(features)[0])
             # Quantile models are fitted independently and can cross.
             point_forecast[i] = point
             lower_bound[i] = min(lower, upper, point)
@@ -240,9 +256,7 @@ class TemporalForecaster:
         The frequency is inferred from the most recent observations (so weekly
         data dated on Fridays stays on Fridays); `self.frequency` is the fallback.
         """
-        freq_map = {
-            'D': 'D', 'H': 'h', 'T': 'min', 'M': 'MS', 'W': 'W', 'Q': 'QS', 'Y': 'YS'
-        }
+        freq_map = {"D": "D", "H": "h", "T": "min", "M": "MS", "W": "W", "Q": "QS", "Y": "YS"}
         inferred = None
         if len(history) >= 3:
             try:
@@ -258,11 +272,11 @@ class TemporalForecaster:
         """Convert object columns (e.g. Python bools from holiday flags) to numbers."""
         X = X.copy()
         for col in X.columns:
-            if X[col].dtype == 'object':
+            if X[col].dtype == "object":
                 try:
                     X[col] = X[col].astype(bool).astype(int)
                 except Exception:
-                    X[col] = pd.to_numeric(X[col], errors='coerce').fillna(0)
+                    X[col] = pd.to_numeric(X[col], errors="coerce").fillna(0)
         return X
 
     def predict_proba(
@@ -316,9 +330,11 @@ class TemporalForecaster:
         if not self.is_fitted_ or self.model_point is None:
             raise ValueError("Forecaster not fitted. Call fit() first.")
 
-        importance = pd.DataFrame({
-            "feature": self.feature_cols_,
-            "importance": self.model_point.feature_importances_,
-        })
+        importance = pd.DataFrame(
+            {
+                "feature": self.feature_cols_,
+                "importance": self.model_point.feature_importances_,
+            }
+        )
 
         return importance.sort_values("importance", ascending=False)

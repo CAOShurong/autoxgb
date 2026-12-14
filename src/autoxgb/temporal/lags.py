@@ -1,6 +1,6 @@
 """Automatic lag selection for time-series features."""
 
-from typing import List, Optional, Union
+from typing import List, Optional, Union, cast
 
 import numpy as np
 import pandas as pd
@@ -63,7 +63,7 @@ class AutoLagSelector:
             self
         """
         if isinstance(data, pd.Series):
-            data = data.values
+            data = cast(np.ndarray, data.values)
 
         # Remove NaN values
         data = data[~np.isnan(data)]
@@ -161,8 +161,9 @@ class AutoLagSelector:
             if confint is not None:
                 # Check if confidence interval excludes zero (significant)
                 # If both bounds are positive or both negative, it's significant
-                if (confint[lag][0] > 0 and confint[lag][1] > 0) or \
-                   (confint[lag][0] < 0 and confint[lag][1] < 0):
+                if (confint[lag][0] > 0 and confint[lag][1] > 0) or (
+                    confint[lag][0] < 0 and confint[lag][1] < 0
+                ):
                     selected.append(lag)
             else:
                 # Check if ACF exceeds threshold
@@ -193,8 +194,9 @@ class AutoLagSelector:
             if confint is not None:
                 # Check if confidence interval excludes zero (significant)
                 # If both bounds are positive or both negative, it's significant
-                if (confint[lag][0] > 0 and confint[lag][1] > 0) or \
-                   (confint[lag][0] < 0 and confint[lag][1] < 0):
+                if (confint[lag][0] > 0 and confint[lag][1] > 0) or (
+                    confint[lag][0] < 0 and confint[lag][1] < 0
+                ):
                     selected.append(lag)
             else:
                 # Check if PACF exceeds threshold
@@ -224,9 +226,7 @@ class AutoLagSelector:
 
         return df
 
-    def fit_transform(
-        self, data: pd.DataFrame, target_col: str
-    ) -> pd.DataFrame:
+    def fit_transform(self, data: pd.DataFrame, target_col: str) -> pd.DataFrame:
         """Fit selector and generate lag features.
 
         Args:
@@ -250,11 +250,11 @@ class AutoLagSelector:
         """
         return [f"{target_col}_lag_{lag}" for lag in self.selected_lags_]
 
-    def get_acf_values(self) -> np.ndarray:
+    def get_acf_values(self) -> Optional[np.ndarray]:
         """Get ACF values computed during fit.
 
         Returns:
-            Array of ACF values
+            Array of ACF values, or None if the series was too short to compute them
 
         Raises:
             ValueError: If not fitted
@@ -267,11 +267,11 @@ class AutoLagSelector:
             return self.acf_values_[0]
         return self.acf_values_
 
-    def get_pacf_values(self) -> np.ndarray:
+    def get_pacf_values(self) -> Optional[np.ndarray]:
         """Get PACF values computed during fit.
 
         Returns:
-            Array of PACF values
+            Array of PACF values, or None if the series was too short to compute them
 
         Raises:
             ValueError: If not fitted

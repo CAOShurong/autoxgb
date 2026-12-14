@@ -22,9 +22,7 @@ import numpy as np
 import pandas as pd
 import requests
 
-UCI_CREDIT_URL = (
-    "https://archive.ics.uci.edu/static/public/350/default+of+credit+card+clients.zip"
-)
+UCI_CREDIT_URL = "https://archive.ics.uci.edu/static/public/350/default+of+credit+card+clients.zip"
 FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10,DGS2,DGS3MO"
 
 
@@ -76,7 +74,7 @@ def fetch_treasury_weekly(start: str = "1990-01-01", refresh: bool = False) -> p
         cached.write_bytes(_download(FRED_URL))
     raw = pd.read_csv(cached, parse_dates=["observation_date"], na_values=".")
     raw = raw.rename(columns={"observation_date": "date"}).set_index("date")
-    weekly = raw.loc[start:].resample("W-FRI").last().dropna()
+    weekly = raw.loc[start:].resample("W-FRI").last().dropna()  # type: ignore[misc]  # pandas-stubs: str slice on DatetimeIndex
 
     df = pd.DataFrame(index=weekly.index)
     df["y10"] = weekly["DGS10"]

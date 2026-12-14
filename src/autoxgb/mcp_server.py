@@ -317,7 +317,9 @@ def _run_stdio(mcp: Any) -> None:
     proto_fd = os.dup(sys.stdout.fileno())
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
     proto_out = anyio.wrap_file(
-        io.TextIOWrapper(os.fdopen(proto_fd, "wb", buffering=0), encoding="utf-8", write_through=True)
+        io.TextIOWrapper(
+            os.fdopen(proto_fd, "wb", buffering=0), encoding="utf-8", write_through=True
+        )
     )
 
     async def _serve() -> None:
@@ -358,11 +360,16 @@ def cli() -> None:
     import argparse
 
     p = argparse.ArgumentParser(prog="autoxgb-mcp", description="AutoXGBoost MCP server")
-    p.add_argument("--transport", default=os.environ.get("AUTOXGB_MCP_TRANSPORT", "stdio"),
-                   choices=["stdio", "streamable-http", "http", "sse"])
+    p.add_argument(
+        "--transport",
+        default=os.environ.get("AUTOXGB_MCP_TRANSPORT", "stdio"),
+        choices=["stdio", "streamable-http", "http", "sse"],
+    )
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8765)
-    p.add_argument("--home", default=None, help="Workspace directory (default $AUTOXGB_HOME or ~/.autoxgb)")
+    p.add_argument(
+        "--home", default=None, help="Workspace directory (default $AUTOXGB_HOME or ~/.autoxgb)"
+    )
     a = p.parse_args()
     main(a.transport, a.host, a.port, a.home)
 

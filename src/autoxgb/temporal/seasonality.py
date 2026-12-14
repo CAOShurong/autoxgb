@@ -1,6 +1,6 @@
 """Seasonality detection for time-series data."""
 
-from typing import Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Union, cast
 
 import numpy as np
 import pandas as pd
@@ -40,7 +40,7 @@ class SeasonalityDetector:
         data: Union[pd.Series, np.ndarray],
         timestamp: Optional[pd.Series] = None,
         method: str = "auto",
-    ) -> Dict[str, any]:
+    ) -> Dict[str, Any]:
         """Detect seasonality in data.
 
         Args:
@@ -57,10 +57,10 @@ class SeasonalityDetector:
                 - has_seasonality: Boolean indicator
         """
         if isinstance(data, pd.Series):
-            data = data.values
+            data = cast(np.ndarray, data.values)
 
         # Remove NaN values
-        data = data[~np.isnan(data)]
+        data = cast(np.ndarray, data[~np.isnan(data)])
 
         # Check for constant or near-constant series
         if np.std(data) < 1e-10:
@@ -83,9 +83,7 @@ class SeasonalityDetector:
             acf_results = self._detect_acf(data, max_period)
 
             # Combine results
-            periods = list(
-                set(fft_results["detected_periods"] + acf_results["detected_periods"])
-            )
+            periods = list(set(fft_results["detected_periods"] + acf_results["detected_periods"]))
             periods = sorted(periods)
 
             if periods:
@@ -122,7 +120,7 @@ class SeasonalityDetector:
             "has_seasonality": has_seasonality,
         }
 
-    def _detect_fft(self, data: np.ndarray, max_period: int = 365) -> Dict[str, any]:
+    def _detect_fft(self, data: np.ndarray, max_period: int = 365) -> Dict[str, Any]:
         """Detect seasonality using Fast Fourier Transform."""
         # Detrend data
         detrended = signal.detrend(data)
@@ -171,7 +169,7 @@ class SeasonalityDetector:
             "detected_periods": detected_periods if strength > 0.1 else [],
         }
 
-    def _detect_acf(self, data: np.ndarray, max_period: int = 365) -> Dict[str, any]:
+    def _detect_acf(self, data: np.ndarray, max_period: int = 365) -> Dict[str, Any]:
         """Detect seasonality using Auto-Correlation Function."""
         # Calculate ACF
         max_lag = min(len(data) // 2, max_period)
@@ -204,9 +202,7 @@ class SeasonalityDetector:
             "detected_periods": detected_periods,
         }
 
-    def _determine_seasonality_type(
-        self, data: np.ndarray, period: Optional[int]
-    ) -> str:
+    def _determine_seasonality_type(self, data: np.ndarray, period: Optional[int]) -> str:
         """Determine if seasonality is additive or multiplicative."""
         if period is None or period >= len(data):
             return "additive"
@@ -222,16 +218,14 @@ class SeasonalityDetector:
 
             # If CV increases with level, likely multiplicative
             mean_level = np.mean(seasonal_data, axis=1)
-            correlation = np.corrcoef(mean_level[:-1], cv.mean(axis=0).repeat(n_periods - 1))[
-                0, 1
-            ]
+            correlation = np.corrcoef(mean_level[:-1], cv.mean(axis=0).repeat(n_periods - 1))[0, 1]
 
             return "multiplicative" if correlation > 0.3 else "additive"
 
         except Exception:
             return "additive"
 
-    def _no_seasonality_result(self) -> Dict[str, any]:
+    def _no_seasonality_result(self) -> Dict[str, Any]:
         """Return result indicating no seasonality detected."""
         return {
             "dominant_period": None,
@@ -241,9 +235,7 @@ class SeasonalityDetector:
             "has_seasonality": False,
         }
 
-    def get_seasonal_periods(
-        self, frequency: str
-    ) -> List[int]:
+    def get_seasonal_periods(self, frequency: str) -> List[int]:
         """Get common seasonal periods for a given frequency.
 
         Args:

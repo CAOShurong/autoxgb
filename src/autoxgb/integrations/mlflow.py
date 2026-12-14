@@ -25,11 +25,12 @@ from typing import Any
 
 import mlflow
 import pandas as pd
+from mlflow.pyfunc import PythonModel
 
 from autoxgb.training.trainer import AutoXGBTrainer
 
 
-class AutoXGBPyfunc(mlflow.pyfunc.PythonModel):
+class AutoXGBPyfunc(PythonModel):
     """MLflow pyfunc wrapper around a pickled :class:`AutoXGBTrainer`.
 
     ``predict`` returns class labels (or values) by default; pass
@@ -42,6 +43,7 @@ class AutoXGBPyfunc(mlflow.pyfunc.PythonModel):
     def predict(self, context, model_input: pd.DataFrame, params: dict | None = None):
         if params and params.get("proba") and self.trainer.task == "classification":
             proba = self.trainer.predict_proba(model_input)
+            assert self.trainer.classes_ is not None  # set for classifiers by fit()
             return pd.DataFrame(proba, columns=[str(c) for c in self.trainer.classes_])
         return self.trainer.predict(model_input)
 
@@ -74,8 +76,11 @@ def log_to_mlflow(
     )
     mlflow.set_tags({"autoxgb.validation": info.get("description", ""), "framework": "autoxgb"})
 
-    holdout = {f"holdout_{k}": float(v) for k, v in (trainer.training_metrics or {}).items()
-               if isinstance(v, (int, float))}
+    holdout = {
+        f"holdout_{k}": float(v)
+        for k, v in (trainer.training_metrics or {}).items()
+        if isinstance(v, (int, float))
+    }
     mlflow.log_metrics(holdout)
 
     wf = trainer.walk_forward_results

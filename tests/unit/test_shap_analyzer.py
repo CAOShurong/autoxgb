@@ -92,13 +92,13 @@ def test_shap_analyzer_feature_importance():
 
     # Check importance DataFrame
     assert len(importance_df) > 0
-    assert 'feature' in importance_df.columns
-    assert 'importance' in importance_df.columns
-    assert all(importance_df['importance'] >= 0)  # Importance should be non-negative
+    assert "feature" in importance_df.columns
+    assert "importance" in importance_df.columns
+    assert all(importance_df["importance"] >= 0)  # Importance should be non-negative
 
     # Should be sorted by importance (descending)
-    importances = importance_df['importance'].values
-    assert all(importances[i] >= importances[i+1] for i in range(len(importances)-1))
+    importances = importance_df["importance"].values
+    assert all(importances[i] >= importances[i + 1] for i in range(len(importances) - 1))
 
 
 @pytest.mark.skipif(not SHAP_AVAILABLE, reason="SHAP not installed")

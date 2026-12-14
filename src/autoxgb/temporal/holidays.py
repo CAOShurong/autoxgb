@@ -1,5 +1,6 @@
 """Holiday calendar and special events for time-series features."""
 
+from datetime import date as Date
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Union
 
@@ -37,11 +38,15 @@ class HolidayCalendar:
         include_custom: bool = True,
     ):
         self.country = country
-        self.years = years or [datetime.now().year - 1, datetime.now().year, datetime.now().year + 1]
+        self.years = years or [
+            datetime.now().year - 1,
+            datetime.now().year,
+            datetime.now().year + 1,
+        ]
         self.include_custom = include_custom
 
         self.custom_events: Dict[str, List[str]] = {}
-        self._holiday_dates: Optional[set] = None
+        self._holiday_dates: set = set()
         self._initialize_holidays()
 
     def _initialize_holidays(self):
@@ -59,7 +64,9 @@ class HolidayCalendar:
             # Fallback to basic US holidays if country not supported
             self._holiday_dates = self._get_basic_us_holidays()
 
-    def _ensure_years_covered(self, dates: Union[pd.Series, pd.DatetimeIndex]) -> Union[pd.Series, pd.DatetimeIndex]:
+    def _ensure_years_covered(
+        self, dates: Union[pd.Series, pd.DatetimeIndex]
+    ) -> Union[pd.Series, pd.DatetimeIndex]:
         """Ensure holiday dates cover all years in the date range.
 
         Returns:
@@ -73,7 +80,9 @@ class HolidayCalendar:
             if len(dates) > 0 and isinstance(dates.iloc[0], pd.Period):
                 dates = dates.dt.to_timestamp()
             # If it's already a datetime series, ensure it's a DatetimeIndex
-            elif not isinstance(dates.dtype, pd.DatetimeTZDtype) and dates.dtype != 'datetime64[ns]':
+            elif (
+                not isinstance(dates.dtype, pd.DatetimeTZDtype) and dates.dtype != "datetime64[ns]"
+            ):
                 dates = pd.to_datetime(dates)
 
         # Find min and max years in dates
@@ -140,7 +149,7 @@ class HolidayCalendar:
 
         self.custom_events[event_name] = date_strs
 
-    def is_holiday(self, date: Union[str, datetime, pd.Timestamp]) -> bool:
+    def is_holiday(self, date: Union[str, datetime, pd.Timestamp, Date]) -> bool:
         """Check if date is a holiday.
 
         Args:
@@ -240,7 +249,11 @@ class HolidayCalendar:
 
             for holiday_date in self._holiday_dates:
                 # Ensure both dates are date objects for comparison
-                hol_date = holiday_date.date() if isinstance(holiday_date, (datetime, pd.Timestamp)) else holiday_date
+                hol_date = (
+                    holiday_date.date()
+                    if isinstance(holiday_date, (datetime, pd.Timestamp))
+                    else holiday_date
+                )
                 if hol_date > current_date:
                     days = (hol_date - current_date).days
                     if days < min_days:
@@ -266,7 +279,11 @@ class HolidayCalendar:
             current_date = date.date() if isinstance(date, (datetime, pd.Timestamp)) else date
 
             for holiday_date in self._holiday_dates:
-                hol_date = holiday_date.date() if isinstance(holiday_date, (datetime, pd.Timestamp)) else holiday_date
+                hol_date = (
+                    holiday_date.date()
+                    if isinstance(holiday_date, (datetime, pd.Timestamp))
+                    else holiday_date
+                )
                 if hol_date < current_date:
                     days = (current_date - hol_date).days
                     if days > max_days:
@@ -278,9 +295,9 @@ class HolidayCalendar:
 
     def get_holidays_in_range(
         self,
-        start_date: Union[str, datetime],
-        end_date: Union[str, datetime],
-    ) -> List[datetime]:
+        start_date: Union[str, datetime, Date],
+        end_date: Union[str, datetime, Date],
+    ) -> List[Date]:
         """Get all holidays in a date range.
 
         Args:
@@ -293,20 +310,18 @@ class HolidayCalendar:
         if isinstance(start_date, str):
             start_date = pd.to_datetime(start_date).date()
         elif isinstance(start_date, (datetime, pd.Timestamp)):
-            start_date = start_date.date() if hasattr(start_date, 'date') else start_date
+            start_date = start_date.date() if hasattr(start_date, "date") else start_date
 
         if isinstance(end_date, str):
             end_date = pd.to_datetime(end_date).date()
         elif isinstance(end_date, (datetime, pd.Timestamp)):
-            end_date = end_date.date() if hasattr(end_date, 'date') else end_date
+            end_date = end_date.date() if hasattr(end_date, "date") else end_date
 
         # Create a date range to ensure years are covered
-        date_range = pd.date_range(start=start_date, end=end_date, freq='D')
+        date_range = pd.date_range(start=start_date, end=end_date, freq="D")
         self._ensure_years_covered(date_range)
 
-        holidays_in_range = [
-            h for h in self._holiday_dates if start_date <= h <= end_date
-        ]
+        holidays_in_range = [h for h in self._holiday_dates if start_date <= h <= end_date]
 
         return sorted(holidays_in_range)
 

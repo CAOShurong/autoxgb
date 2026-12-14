@@ -5,7 +5,7 @@ import autoxgb
 
 def test_version():
     """Test that version is defined."""
-    assert hasattr(autoxgb, '__version__')
+    assert hasattr(autoxgb, "__version__")
     assert isinstance(autoxgb.__version__, str)
     from importlib.metadata import version
 

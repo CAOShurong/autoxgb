@@ -53,7 +53,8 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
         self.feature_names_: List[str] = []
         self.categorical_cols_: List[str] = []
         self.numerical_cols_: List[str] = []
-        self.target_encoding_map_: Dict[str, Dict[Any, float]] = {}
+        # col -> {"mapping": {category: mean target}, "global_mean": float}
+        self.target_encoding_map_: Dict[str, Dict[str, Any]] = {}
 
     def _detect_column_types(self, X: pd.DataFrame) -> None:
         """Detect categorical vs numerical columns."""
@@ -81,7 +82,7 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
     def _fit_target_encoding(self, X: pd.DataFrame, y: pd.Series, col: str) -> None:
         """Fit target encoding for a categorical column."""
         # Calculate mean target value for each category
-        encoding_map = X.groupby(col)[y.name].mean().to_dict() if y.name in X.columns else {}
+        encoding_map = X.groupby(col)[y.name].mean().to_dict() if y.name in X.columns else {}  # type: ignore[call-overload]  # pandas-stubs: Series.name is Hashable
 
         if not encoding_map:
             # If y is a separate series, combine temporarily
@@ -201,15 +202,11 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
             if encoder_info["type"] == "onehot":
                 encoded = encoder_info["encoder"].transform(X[[col]])
                 feature_names = encoder_info["encoder"].get_feature_names_out([col])
-                encoded_df = pd.DataFrame(
-                    encoded, columns=feature_names, index=X.index
-                )
+                encoded_df = pd.DataFrame(encoded, columns=feature_names, index=X.index)
                 result_parts.append(encoded_df)
             elif encoder_info["type"] == "target":
                 mapping_info = self.target_encoding_map_[col]
-                encoded = X[col].map(mapping_info["mapping"]).fillna(
-                    mapping_info["global_mean"]
-                )
+                encoded = X[col].map(mapping_info["mapping"]).fillna(mapping_info["global_mean"])
                 result_parts.append(pd.DataFrame({col: encoded}, index=X.index))
             elif encoder_info["type"] == "label":
                 # Handle unseen labels

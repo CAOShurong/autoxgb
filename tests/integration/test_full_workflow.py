@@ -41,35 +41,38 @@ def test_full_workflow_with_shap(sample_classification_data, temp_dir):
     # Feature importance
     importance = analyzer.get_feature_importance()
     assert len(importance) > 0
-    assert all(importance['importance'] >= 0)
+    assert all(importance["importance"] >= 0)
 
     # Generate report
     report_dir = temp_dir / "shap_reports"
     file_paths = analyzer.generate_report(report_dir)
 
-    assert 'summary' in file_paths
-    assert 'importance' in file_paths
-    assert file_paths['summary'].exists()
+    assert "summary" in file_paths
+    assert "importance" in file_paths
+    assert file_paths["summary"].exists()
 
 
 def test_time_series_workflow():
     """Test workflow with time-series splitter."""
     # Generate time-series data
     n_samples = 365
-    dates = pd.date_range('2023-01-01', periods=n_samples, freq='D')
+    dates = pd.date_range("2023-01-01", periods=n_samples, freq="D")
 
-    df = pd.DataFrame({
-        'day_of_week': dates.dayofweek,
-        'month': dates.month,
-        'feature_1': np.random.randn(n_samples),
-        'target': np.sin(np.arange(n_samples) * 2 * np.pi / 7) + np.random.randn(n_samples) * 0.1
-    })
+    df = pd.DataFrame(
+        {
+            "day_of_week": dates.dayofweek,
+            "month": dates.month,
+            "feature_1": np.random.randn(n_samples),
+            "target": np.sin(np.arange(n_samples) * 2 * np.pi / 7)
+            + np.random.randn(n_samples) * 0.1,
+        }
+    )
 
     # Use time-series splitter for validation
     splitter = TimeSeriesSplitter(n_splits=3)
 
-    X = df[['day_of_week', 'month', 'feature_1']]
-    y = df['target']
+    X = df[["day_of_week", "month", "feature_1"]]
+    y = df["target"]
 
     # Get first split for training
     splits = list(splitter.split(X))
@@ -89,22 +92,24 @@ def test_time_series_workflow():
 
     assert len(predictions) == len(y_val)
     assert trainer.training_metrics is not None
-    assert 'r2' in trainer.training_metrics
+    assert "r2" in trainer.training_metrics
 
 
 def test_workflow_with_mixed_features():
     """Test workflow with mixed categorical and numerical features."""
     # Create data with mixed types
-    df = pd.DataFrame({
-        'cat_low': np.random.choice(['A', 'B', 'C'], 1000),
-        'cat_high': [f"cat_{i % 100}" for i in range(1000)],
-        'num_int': np.random.randint(0, 100, 1000),
-        'num_float': np.random.randn(1000),
-        'target': np.random.choice([0, 1], 1000)
-    })
+    df = pd.DataFrame(
+        {
+            "cat_low": np.random.choice(["A", "B", "C"], 1000),
+            "cat_high": [f"cat_{i % 100}" for i in range(1000)],
+            "num_int": np.random.randint(0, 100, 1000),
+            "num_float": np.random.randn(1000),
+            "target": np.random.choice([0, 1], 1000),
+        }
+    )
 
-    X = df.drop('target', axis=1)
-    y = df['target']
+    X = df.drop("target", axis=1)
+    y = df["target"]
 
     # Train
     trainer = AutoXGBTrainer(task="classification", n_trials=5, random_seed=42)
@@ -172,21 +177,25 @@ def test_workflow_with_missing_values():
 def test_workflow_with_unseen_categories(temp_dir):
     """Test that model handles unseen categories gracefully."""
     # Train data
-    df_train = pd.DataFrame({
-        'category': ['A', 'B', 'C'] * 100,
-        'value': np.random.randn(300),
-        'target': np.random.choice([0, 1], 300)
-    })
+    df_train = pd.DataFrame(
+        {
+            "category": ["A", "B", "C"] * 100,
+            "value": np.random.randn(300),
+            "target": np.random.choice([0, 1], 300),
+        }
+    )
 
     # Test data with unseen category 'D'
-    df_test = pd.DataFrame({
-        'category': ['A', 'B', 'D'] * 10,
-        'value': np.random.randn(30),
-    })
+    df_test = pd.DataFrame(
+        {
+            "category": ["A", "B", "D"] * 10,
+            "value": np.random.randn(30),
+        }
+    )
 
-    X_train = df_train[['category', 'value']]
-    y_train = df_train['target']
-    X_test = df_test[['category', 'value']]
+    X_train = df_train[["category", "value"]]
+    y_train = df_train["target"]
+    X_test = df_test[["category", "value"]]
 
     # Train
     trainer = AutoXGBTrainer(task="classification", n_trials=5, random_seed=42)
@@ -202,11 +211,7 @@ def test_multiclass_classification():
     """Test multiclass classification workflow."""
     # Generate multiclass data
     X, y = make_classification(
-        n_samples=500,
-        n_features=15,
-        n_informative=10,
-        n_classes=3,
-        random_state=42
+        n_samples=500, n_features=15, n_informative=10, n_classes=3, random_state=42
     )
 
     X_df = pd.DataFrame(X, columns=[f"feature_{i}" for i in range(X.shape[1])])
@@ -229,7 +234,7 @@ def test_multiclass_classification():
 
     # Metrics should exist
     assert trainer.training_metrics is not None
-    assert 'accuracy' in trainer.training_metrics
+    assert "accuracy" in trainer.training_metrics
 
 
 def test_large_n_trials_optimization():

@@ -84,7 +84,9 @@ def test_regression_walk_forward():
     n = 250
     X = pd.DataFrame({"t": np.arange(n), "a": rng.normal(size=n)})
     y = 2 * X["a"] + rng.normal(scale=0.1, size=n)
-    trainer = AutoXGBTrainer(task="regression", n_trials=2, time_column="t", n_splits=3, metric="mae")
+    trainer = AutoXGBTrainer(
+        task="regression", n_trials=2, time_column="t", n_splits=3, metric="mae"
+    )
     trainer.fit(X, y)
     assert trainer.optimisation_metric == "mae"
     assert set(trainer.walk_forward_results["mean"]) >= {"rmse", "mae"}

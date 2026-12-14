@@ -31,7 +31,7 @@ def print_step(step: str, msg: str):
     """Print a step message."""
     print(f"\n{'='*60}")
     print(f"STEP {step}: {msg}")
-    print('='*60)
+    print("=" * 60)
 
 
 def print_result(data: dict, indent: int = 2):
@@ -59,7 +59,7 @@ def test_upload_dataset(filepath: str) -> int:
 
     assert r.status_code == 200, f"Upload failed: {r.text}"
     result = r.json()
-    print(f"Dataset uploaded successfully!")
+    print("Dataset uploaded successfully!")
     print_result(result)
     return result["id"]
 
@@ -85,9 +85,9 @@ def test_get_dataset(dataset_id: int):
     print(f"Dataset: {result['name']}")
     print(f"  Rows: {result['rows']}, Columns: {result['columns']}")
     print(f"  Columns: {result['columnNames']}")
-    if result.get('preview'):
-        print(f"  Preview (first 3 rows):")
-        for row in result['preview'][:3]:
+    if result.get("preview"):
+        print("  Preview (first 3 rows):")
+        for row in result["preview"][:3]:
             print(f"    {row}")
     return result
 
@@ -99,9 +99,9 @@ def test_analyze_dataset(dataset_id: int):
     assert r.status_code == 200, f"Analyze failed: {r.text}"
     result = r.json()
     print(f"Analysis complete! Found {len(result.get('suggestions', []))} suggestions:")
-    for s in result.get('suggestions', [])[:5]:
+    for s in result.get("suggestions", [])[:5]:
         print(f"  [{s.get('priority', 'medium').upper()}] {s.get('title', 'Suggestion')}")
-        if s.get('description'):
+        if s.get("description"):
             print(f"    {s['description'][:80]}...")
     return result
 
@@ -116,7 +116,7 @@ def test_create_experiment(dataset_id: int, target_column: str, task: str = "aut
         "target_column": target_column,
         "task": task,
         "n_trials": 5,  # Small for fast testing
-        "test_size": 0.2
+        "test_size": 0.2,
     }
 
     r = requests.post(f"{API_URL}/experiments", json=payload)
@@ -173,19 +173,21 @@ def test_get_experiment(experiment_id: int):
     print(f"  Status: {result['status']}")
     print(f"  Task: {result.get('task', 'unknown')}")
 
-    if result.get('metrics'):
-        print(f"  Metrics:")
-        for k, v in result['metrics'].items():
+    if result.get("metrics"):
+        print("  Metrics:")
+        for k, v in result["metrics"].items():
             if isinstance(v, float):
                 print(f"    {k}: {v:.4f}")
             else:
                 print(f"    {k}: {v}")
 
-    if result.get('featureImportance'):
-        print(f"  Top 5 Feature Importance:")
-        for fi in result['featureImportance'][:5]:
+    if result.get("featureImportance"):
+        print("  Top 5 Feature Importance:")
+        for fi in result["featureImportance"][:5]:
             if isinstance(fi, dict):
-                print(f"    {fi.get('feature', fi.get('name', 'unknown'))}: {fi.get('importance', 0):.4f}")
+                print(
+                    f"    {fi.get('feature', fi.get('name', 'unknown'))}: {fi.get('importance', 0):.4f}"
+                )
             else:
                 print(f"    {fi}")
 
@@ -201,8 +203,8 @@ def test_list_models():
     print(f"Found {len(models)} models:")
     for m in models:
         print(f"  - {m['id']}: {m['name']} ({m['task']})")
-        if m.get('metrics'):
-            for k, v in list(m['metrics'].items())[:3]:
+        if m.get("metrics"):
+            for k, v in list(m["metrics"].items())[:3]:
                 if isinstance(v, float):
                     print(f"      {k}: {v:.4f}")
     return models
@@ -218,7 +220,7 @@ def test_predict(model_id: int, sample_data: list):
     result = r.json()
 
     print(f"Predictions for {len(sample_data)} samples:")
-    for i, pred in enumerate(result['predictions']):
+    for i, pred in enumerate(result["predictions"]):
         print(f"  Sample {i+1}: {pred}")
 
     return result
@@ -238,14 +240,11 @@ def test_dashboard():
 def test_chat():
     """Test chat endpoint."""
     print_step("7", "Testing chat")
-    payload = {
-        "message": "What can you help me with?",
-        "context": {}
-    }
+    payload = {"message": "What can you help me with?", "context": {}}
     r = requests.post(f"{API_URL}/chat", json=payload)
     assert r.status_code == 200, f"Chat failed: {r.text}"
     result = r.json()
-    print(f"Chat response:")
+    print("Chat response:")
     print(f"  Intent: {result.get('intent', 'unknown')}")
     print(f"  Message: {result.get('message', '')[:200]}...")
     return result
@@ -258,16 +257,16 @@ def test_pipelines():
     assert r.status_code == 200, f"Templates failed: {r.text}"
     result = r.json()
     print("Available pipeline templates:")
-    for t in result.get('templates', []):
+    for t in result.get("templates", []):
         print(f"  - {t['name']}: {t['description']}")
     return result
 
 
 def main():
     """Run all end-to-end tests."""
-    print("\n" + "="*60)
+    print("\n" + "=" * 60)
     print("AutoXGBoost Studio - End-to-End Test")
-    print("="*60)
+    print("=" * 60)
 
     # Check server is running
     try:
@@ -294,7 +293,7 @@ def main():
         test_list_datasets()
 
         # 1c. Get dataset details
-        dataset = test_get_dataset(dataset_id)
+        test_get_dataset(dataset_id)
 
         # 2. Analyze dataset
         test_analyze_dataset(dataset_id)
@@ -313,12 +312,26 @@ def main():
 
         # 5. Make predictions
         if models:
-            model_id = models[0]['id']
+            model_id = models[0]["id"]
             sample_data = [
-                {"age": 30, "income": 60000, "credit_score": 700, "loan_amount": 20000,
-                 "employment_years": 5, "has_home": 0, "num_credit_cards": 2},
-                {"age": 45, "income": 100000, "credit_score": 780, "loan_amount": 50000,
-                 "employment_years": 20, "has_home": 1, "num_credit_cards": 4},
+                {
+                    "age": 30,
+                    "income": 60000,
+                    "credit_score": 700,
+                    "loan_amount": 20000,
+                    "employment_years": 5,
+                    "has_home": 0,
+                    "num_credit_cards": 2,
+                },
+                {
+                    "age": 45,
+                    "income": 100000,
+                    "credit_score": 780,
+                    "loan_amount": 50000,
+                    "employment_years": 20,
+                    "has_home": 1,
+                    "num_credit_cards": 4,
+                },
             ]
             test_predict(model_id, sample_data)
 
@@ -331,9 +344,9 @@ def main():
         # 8. Pipelines
         test_pipelines()
 
-        print("\n" + "="*60)
+        print("\n" + "=" * 60)
         print("ALL TESTS PASSED!")
-        print("="*60)
+        print("=" * 60)
 
     except AssertionError as e:
         print(f"\nTEST FAILED: {e}")
@@ -341,6 +354,7 @@ def main():
     except Exception as e:
         print(f"\nERROR: {e}")
         import traceback
+
         traceback.print_exc()
         sys.exit(1)
 

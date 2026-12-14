@@ -5,7 +5,7 @@ allowing users to train models, generate forecasts, and analyze results through 
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -14,6 +14,7 @@ import pandas as pd
 
 class Intent(Enum):
     """User intent types."""
+
     TRAIN_MODEL = "train_model"
     FORECAST = "forecast"
     EXPLAIN = "explain"
@@ -27,6 +28,7 @@ class Intent(Enum):
 @dataclass
 class Message:
     """Conversation message."""
+
     role: str  # "user" or "assistant"
     content: str
     metadata: Optional[Dict[str, Any]] = None
@@ -35,6 +37,7 @@ class Message:
 @dataclass
 class ConversationContext:
     """Context for ongoing conversation."""
+
     dataset: Optional[pd.DataFrame] = None
     dataset_name: Optional[str] = None
     target_column: Optional[str] = None
@@ -42,7 +45,7 @@ class ConversationContext:
     task_type: Optional[str] = None  # classification, regression, forecasting
     trained_model: Optional[Any] = None
     last_results: Optional[Dict] = None
-    conversation_history: List[Message] = None
+    conversation_history: List[Message] = field(default_factory=list)
 
     def __post_init__(self):
         if self.conversation_history is None:
@@ -94,16 +97,22 @@ class ConversationalAssistant:
         if self.llm_provider == "claude":
             try:
                 import anthropic
+
                 self.llm_client = anthropic.Anthropic(api_key=self.api_key)
             except ImportError:
-                raise ImportError("anthropic package required for Claude. Install with: pip install anthropic")
+                raise ImportError(
+                    "anthropic package required for Claude. Install with: pip install anthropic"
+                )
 
         elif self.llm_provider == "gpt4":
             try:
                 import openai
+
                 self.llm_client = openai.OpenAI(api_key=self.api_key)
             except ImportError:
-                raise ImportError("openai package required for GPT-4. Install with: pip install openai")
+                raise ImportError(
+                    "openai package required for GPT-4. Install with: pip install openai"
+                )
 
     def chat(self, user_message: str) -> Dict[str, Any]:
         """
@@ -120,9 +129,7 @@ class ConversationalAssistant:
                 - data: Any data to display
         """
         # Add user message to history
-        self.context.conversation_history.append(
-            Message(role="user", content=user_message)
-        )
+        self.context.conversation_history.append(Message(role="user", content=user_message))
 
         # Detect intent
         intent, parameters = self._detect_intent(user_message)
@@ -134,14 +141,16 @@ class ConversationalAssistant:
         self.context.conversation_history.append(
             Message(
                 role="assistant",
-                content=response['message'],
-                metadata={"intent": intent.value, "parameters": parameters}
+                content=response["message"],
+                metadata={"intent": intent.value, "parameters": parameters},
             )
         )
 
         # Trim history to context window
         if len(self.context.conversation_history) > self.context_window * 2:
-            self.context.conversation_history = self.context.conversation_history[-(self.context_window * 2):]
+            self.context.conversation_history = self.context.conversation_history[
+                -(self.context_window * 2) :
+            ]
 
         return response
 
@@ -159,43 +168,55 @@ class ConversationalAssistant:
         parameters = {}
 
         # Training intents
-        if any(word in message_lower for word in ['train', 'build', 'create model', 'fit']):
-            if any(word in message_lower for word in ['forecast', 'predict', 'time series', 'temporal']):
+        if any(word in message_lower for word in ["train", "build", "create model", "fit"]):
+            if any(
+                word in message_lower for word in ["forecast", "predict", "time series", "temporal"]
+            ):
                 intent = Intent.FORECAST
-                parameters['action'] = 'train'
-            elif any(word in message_lower for word in ['classif', 'churn', 'detect']):
+                parameters["action"] = "train"
+            elif any(word in message_lower for word in ["classif", "churn", "detect"]):
                 intent = Intent.TRAIN_MODEL
-                parameters['task'] = 'classification'
-            elif any(word in message_lower for word in ['regress', 'estimate', 'predict value']):
+                parameters["task"] = "classification"
+            elif any(word in message_lower for word in ["regress", "estimate", "predict value"]):
                 intent = Intent.TRAIN_MODEL
-                parameters['task'] = 'regression'
+                parameters["task"] = "regression"
             else:
                 intent = Intent.TRAIN_MODEL
-                parameters['task'] = 'auto'
+                parameters["task"] = "auto"
 
         # Forecasting intents
-        elif any(word in message_lower for word in ['forecast', 'predict future', 'project']):
+        elif any(word in message_lower for word in ["forecast", "predict future", "project"]):
             intent = Intent.FORECAST
-            parameters['action'] = 'predict'
+            parameters["action"] = "predict"
 
         # Explanation intents
-        elif any(word in message_lower for word in ['explain', 'why', 'interpret', 'shap', 'feature importance']):
+        elif any(
+            word in message_lower
+            for word in ["explain", "why", "interpret", "shap", "feature importance"]
+        ):
             intent = Intent.EXPLAIN
 
         # Data analysis intents
-        elif any(word in message_lower for word in ['analyze', 'explore', 'show data', 'statistics', 'summary']):
+        elif any(
+            word in message_lower
+            for word in ["analyze", "explore", "show data", "statistics", "summary"]
+        ):
             intent = Intent.ANALYZE_DATA
 
         # Tuning intents
-        elif any(word in message_lower for word in ['tune', 'optimize', 'hyperparameter', 'improve']):
+        elif any(
+            word in message_lower for word in ["tune", "optimize", "hyperparameter", "improve"]
+        ):
             intent = Intent.TUNE_PARAMETERS
 
         # Comparison intents
-        elif any(word in message_lower for word in ['compare', 'difference', 'better', 'versus', 'vs']):
+        elif any(
+            word in message_lower for word in ["compare", "difference", "better", "versus", "vs"]
+        ):
             intent = Intent.COMPARE_MODELS
 
         # Help intents
-        elif any(word in message_lower for word in ['help', 'how to', 'what can', 'guide']):
+        elif any(word in message_lower for word in ["help", "how to", "what can", "guide"]):
             intent = Intent.HELP
 
         else:
@@ -211,37 +232,34 @@ class ConversationalAssistant:
         params = {}
 
         # Extract file references
-        csv_match = re.search(r'(\w+\.csv)', message)
+        csv_match = re.search(r"(\w+\.csv)", message)
         if csv_match:
-            params['file'] = csv_match.group(1)
+            params["file"] = csv_match.group(1)
 
         # Extract column names (quoted strings)
         columns = re.findall(r'[\'"](\w+)[\'"]', message)
         if columns:
             if len(columns) >= 1:
-                params['target'] = columns[0]
+                params["target"] = columns[0]
             if len(columns) >= 2:
-                params['timestamp'] = columns[1]
+                params["timestamp"] = columns[1]
 
         # Extract numbers (for horizon, steps, etc.)
-        numbers = re.findall(r'\b(\d+)\b', message)
+        numbers = re.findall(r"\b(\d+)\b", message)
         if numbers:
             # Common patterns: "30 days", "7 steps", "100 trials"
             for i, num in enumerate(numbers):
                 if i < len(message.split()):
                     next_word = message.split()[min(i + 1, len(message.split()) - 1)].lower()
-                    if next_word in ['day', 'days', 'step', 'steps']:
-                        params['horizon'] = int(num)
-                    elif next_word in ['trial', 'trials', 'iteration', 'iterations']:
-                        params['n_trials'] = int(num)
+                    if next_word in ["day", "days", "step", "steps"]:
+                        params["horizon"] = int(num)
+                    elif next_word in ["trial", "trials", "iteration", "iterations"]:
+                        params["n_trials"] = int(num)
 
         return params
 
     def _generate_response(
-        self,
-        intent: Intent,
-        parameters: Dict[str, Any],
-        user_message: str
+        self, intent: Intent, parameters: Dict[str, Any], user_message: str
     ) -> Dict[str, Any]:
         """
         Generate response based on intent.
@@ -260,10 +278,7 @@ class ConversationalAssistant:
             return self._generate_llm_response(intent, parameters, user_message)
 
     def _generate_local_response(
-        self,
-        intent: Intent,
-        parameters: Dict[str, Any],
-        user_message: str
+        self, intent: Intent, parameters: Dict[str, Any], user_message: str
     ) -> Dict[str, Any]:
         """Generate response using local rules (no LLM)."""
 
@@ -271,7 +286,7 @@ class ConversationalAssistant:
             return self._handle_train_model(parameters)
 
         elif intent == Intent.FORECAST:
-            if parameters.get('action') == 'train':
+            if parameters.get("action") == "train":
                 return self._handle_train_forecaster(parameters)
             else:
                 return self._handle_generate_forecast(parameters)
@@ -293,21 +308,21 @@ class ConversationalAssistant:
 
         else:
             return {
-                'message': "I'm not sure what you'd like me to do. Try asking me to:\n"
-                          "- Train a model\n"
-                          "- Generate a forecast\n"
-                          "- Explain predictions\n"
-                          "- Analyze your data\n"
-                          "- Tune hyperparameters\n"
-                          "Or ask for 'help' to see more options.",
-                'intent': 'unknown',
-                'actions': [],
-                'suggestions': ['help', 'analyze data', 'train model']
+                "message": "I'm not sure what you'd like me to do. Try asking me to:\n"
+                "- Train a model\n"
+                "- Generate a forecast\n"
+                "- Explain predictions\n"
+                "- Analyze your data\n"
+                "- Tune hyperparameters\n"
+                "Or ask for 'help' to see more options.",
+                "intent": "unknown",
+                "actions": [],
+                "suggestions": ["help", "analyze data", "train model"],
             }
 
     def _handle_train_model(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
         """Handle model training request."""
-        task = parameters.get('task', 'auto')
+        task = parameters.get("task", "auto")
 
         if self.context.dataset is not None:
             dataset_info = f"I see you have a dataset loaded with {len(self.context.dataset)} rows and {len(self.context.dataset.columns)} columns."
@@ -324,8 +339,8 @@ class ConversationalAssistant:
             message += "Would you like to proceed with default settings or customize?"
 
             actions = [
-                {'type': 'train', 'label': 'Train with defaults', 'params': {'task': task}},
-                {'type': 'configure', 'label': 'Customize settings', 'params': {'task': task}}
+                {"type": "train", "label": "Train with defaults", "params": {"task": task}},
+                {"type": "configure", "label": "Customize settings", "params": {"task": task}},
             ]
         else:
             message += "Please load a dataset first. You can:\n"
@@ -334,20 +349,15 @@ class ConversationalAssistant:
             message += "- Use a sample dataset"
 
             actions = [
-                {'type': 'upload', 'label': 'Upload CSV'},
-                {'type': 'browse', 'label': 'Browse files'}
+                {"type": "upload", "label": "Upload CSV"},
+                {"type": "browse", "label": "Browse files"},
             ]
 
-        return {
-            'message': message,
-            'intent': 'train_model',
-            'actions': actions,
-            'data': None
-        }
+        return {"message": message, "intent": "train_model", "actions": actions, "data": None}
 
     def _handle_train_forecaster(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
         """Handle forecaster training request."""
-        horizon = parameters.get('horizon', 7)
+        horizon = parameters.get("horizon", 7)
 
         message = f"I'll train a temporal forecaster with a {horizon}-step horizon.\n\n"
 
@@ -359,30 +369,29 @@ class ConversationalAssistant:
             message += "- Target column (what to forecast)\n"
 
             actions = [
-                {'type': 'select_columns', 'label': 'Select columns'},
-                {'type': 'train_forecast', 'label': 'Start training', 'params': {'horizon': horizon}}
+                {"type": "select_columns", "label": "Select columns"},
+                {
+                    "type": "train_forecast",
+                    "label": "Start training",
+                    "params": {"horizon": horizon},
+                },
             ]
         else:
             message += "Please load a time-series dataset first."
-            actions = [{'type': 'upload', 'label': 'Upload CSV'}]
+            actions = [{"type": "upload", "label": "Upload CSV"}]
 
-        return {
-            'message': message,
-            'intent': 'forecast',
-            'actions': actions,
-            'data': None
-        }
+        return {"message": message, "intent": "forecast", "actions": actions, "data": None}
 
     def _handle_generate_forecast(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
         """Handle forecast generation request."""
-        steps = parameters.get('horizon', 30)
+        steps = parameters.get("horizon", 30)
 
         if self.context.trained_model is None:
             return {
-                'message': "No trained forecaster found. Please train a model first.",
-                'intent': 'forecast',
-                'actions': [{'type': 'train_forecast', 'label': 'Train forecaster'}],
-                'data': None
+                "message": "No trained forecaster found. Please train a model first.",
+                "intent": "forecast",
+                "actions": [{"type": "train_forecast", "label": "Train forecaster"}],
+                "data": None,
             }
 
         message = f"Generating {steps}-step forecast with prediction intervals...\n\n"
@@ -392,23 +401,23 @@ class ConversationalAssistant:
         message += "- Feature importance analysis"
 
         return {
-            'message': message,
-            'intent': 'forecast',
-            'actions': [
-                {'type': 'generate_forecast', 'label': 'Generate', 'params': {'steps': steps}},
-                {'type': 'customize', 'label': 'Customize settings'}
+            "message": message,
+            "intent": "forecast",
+            "actions": [
+                {"type": "generate_forecast", "label": "Generate", "params": {"steps": steps}},
+                {"type": "customize", "label": "Customize settings"},
             ],
-            'data': None
+            "data": None,
         }
 
     def _handle_explain(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
         """Handle explanation request."""
         if self.context.trained_model is None:
             return {
-                'message': "No trained model found. Train a model first to get explanations.",
-                'intent': 'explain',
-                'actions': [{'type': 'train', 'label': 'Train model'}],
-                'data': None
+                "message": "No trained model found. Train a model first to get explanations.",
+                "intent": "explain",
+                "actions": [{"type": "train", "label": "Train model"}],
+                "data": None,
             }
 
         message = "I'll generate SHAP explanations for your model.\n\n"
@@ -418,23 +427,23 @@ class ConversationalAssistant:
         message += "- Interaction effects"
 
         return {
-            'message': message,
-            'intent': 'explain',
-            'actions': [
-                {'type': 'shap_summary', 'label': 'Generate SHAP summary'},
-                {'type': 'feature_importance', 'label': 'Show feature importance'}
+            "message": message,
+            "intent": "explain",
+            "actions": [
+                {"type": "shap_summary", "label": "Generate SHAP summary"},
+                {"type": "feature_importance", "label": "Show feature importance"},
             ],
-            'data': None
+            "data": None,
         }
 
     def _handle_analyze_data(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
         """Handle data analysis request."""
         if self.context.dataset is None:
             return {
-                'message': "No dataset loaded. Please load a dataset first.",
-                'intent': 'analyze',
-                'actions': [{'type': 'upload', 'label': 'Upload CSV'}],
-                'data': None
+                "message": "No dataset loaded. Please load a dataset first.",
+                "intent": "analyze",
+                "actions": [{"type": "upload", "label": "Upload CSV"}],
+                "data": None,
             }
 
         df = self.context.dataset
@@ -454,14 +463,14 @@ class ConversationalAssistant:
             message += f"\n**Missing Values:** {missing.sum()} total\n"
 
         return {
-            'message': message,
-            'intent': 'analyze',
-            'actions': [
-                {'type': 'show_stats', 'label': 'Show statistics'},
-                {'type': 'show_correlations', 'label': 'Show correlations'},
-                {'type': 'detect_issues', 'label': 'Detect issues'}
+            "message": message,
+            "intent": "analyze",
+            "actions": [
+                {"type": "show_stats", "label": "Show statistics"},
+                {"type": "show_correlations", "label": "Show correlations"},
+                {"type": "detect_issues", "label": "Detect issues"},
             ],
-            'data': df.head()
+            "data": df.head(),
         }
 
     def _handle_tune(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
@@ -473,13 +482,13 @@ class ConversationalAssistant:
         message += "- Compare multiple configurations"
 
         return {
-            'message': message,
-            'intent': 'tune',
-            'actions': [
-                {'type': 'interactive_tune', 'label': 'Interactive tuning'},
-                {'type': 'auto_tune', 'label': 'Automated optimization'}
+            "message": message,
+            "intent": "tune",
+            "actions": [
+                {"type": "interactive_tune", "label": "Interactive tuning"},
+                {"type": "auto_tune", "label": "Automated optimization"},
             ],
-            'data': None
+            "data": None,
         }
 
     def _handle_compare(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
@@ -491,13 +500,13 @@ class ConversationalAssistant:
         message += "- Performance over time"
 
         return {
-            'message': message,
-            'intent': 'compare',
-            'actions': [
-                {'type': 'compare_metrics', 'label': 'Compare metrics'},
-                {'type': 'compare_features', 'label': 'Compare features'}
+            "message": message,
+            "intent": "compare",
+            "actions": [
+                {"type": "compare_metrics", "label": "Compare metrics"},
+                {"type": "compare_features", "label": "Compare features"},
             ],
-            'data': None
+            "data": None,
         }
 
     def _handle_help(self) -> Dict[str, Any]:
@@ -530,18 +539,10 @@ I can help you with:
 Just ask naturally, and I'll guide you through the process!
 """
 
-        return {
-            'message': message,
-            'intent': 'help',
-            'actions': [],
-            'data': None
-        }
+        return {"message": message, "intent": "help", "actions": [], "data": None}
 
     def _generate_llm_response(
-        self,
-        intent: Intent,
-        parameters: Dict[str, Any],
-        user_message: str
+        self, intent: Intent, parameters: Dict[str, Any], user_message: str
     ) -> Dict[str, Any]:
         """Generate response using external LLM."""
         # This would call Claude/GPT-4 with context

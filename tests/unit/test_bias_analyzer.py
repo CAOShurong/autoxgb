@@ -25,9 +25,7 @@ def classification_bias_data():
     # Introduce errors more frequently for Group B
     group_b_mask = sensitive == "Group_B"
     flip_indices = np.random.choice(
-        np.where(group_b_mask)[0],
-        size=int(np.sum(group_b_mask) * 0.2),
-        replace=False
+        np.where(group_b_mask)[0], size=int(np.sum(group_b_mask) * 0.2), replace=False
     )
     predictions[flip_indices] = 1 - predictions[flip_indices]
 
@@ -246,10 +244,12 @@ def test_multiple_sensitive_attributes():
     predictions = np.random.choice([0, 1], 500)
     true_labels = np.random.choice([0, 1], 500)
 
-    sensitive_features = pd.DataFrame({
-        "gender": np.random.choice(["Male", "Female"], 500),
-        "age_group": np.random.choice(["Young", "Old"], 500),
-    })
+    sensitive_features = pd.DataFrame(
+        {
+            "gender": np.random.choice(["Male", "Female"], 500),
+            "age_group": np.random.choice(["Young", "Old"], 500),
+        }
+    )
 
     analyzer = BiasAnalyzer(
         predictions=predictions,
@@ -338,9 +338,11 @@ def test_perfect_fairness():
     predictions = np.random.choice([0, 1], 500)
     true_labels = predictions.copy()  # Perfect predictions
 
-    sensitive_features = pd.DataFrame({
-        "group": np.random.choice(["A", "B"], 500),
-    })
+    sensitive_features = pd.DataFrame(
+        {
+            "group": np.random.choice(["A", "B"], 500),
+        }
+    )
 
     analyzer = BiasAnalyzer(
         predictions=predictions,

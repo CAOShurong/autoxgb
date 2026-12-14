@@ -35,7 +35,7 @@ def ar_series():
     y[0] = np.random.randn()
     y[1] = np.random.randn()
     for i in range(2, n):
-        y[i] = 0.6 * y[i-1] + 0.3 * y[i-2] + np.random.randn() * 0.5
+        y[i] = 0.6 * y[i - 1] + 0.3 * y[i - 2] + np.random.randn() * 0.5
     return pd.Series(y)
 
 
@@ -54,10 +54,7 @@ class TestAutoLagSelector:
     def test_initialization_custom(self):
         """Test custom initialization."""
         selector = AutoLagSelector(
-            max_lags=20,
-            method="acf",
-            seasonal_period=7,
-            significance_level=0.01
+            max_lags=20, method="acf", seasonal_period=7, significance_level=0.01
         )
         assert selector.max_lags == 20
         assert selector.method == "acf"
@@ -141,9 +138,7 @@ class TestAutoLagSelector:
             expected = simple_series.shift(1)
             actual = df_transformed["value_lag_1"]
             pd.testing.assert_series_equal(
-                expected.reset_index(drop=True),
-                actual.reset_index(drop=True),
-                check_names=False
+                expected.reset_index(drop=True), actual.reset_index(drop=True), check_names=False
             )
 
     def test_transform_without_fit_raises_error(self):
@@ -218,11 +213,7 @@ class TestAutoLagSelector:
 
     def test_seasonal_lags_included(self, seasonal_series):
         """Test seasonal lags are included when seasonal_period specified."""
-        selector = AutoLagSelector(
-            max_lags=20,
-            seasonal_period=7,
-            include_seasonal_lags=True
-        )
+        selector = AutoLagSelector(max_lags=20, seasonal_period=7, include_seasonal_lags=True)
         selector.fit(seasonal_series)
 
         # Should include lag 7 (seasonal period)

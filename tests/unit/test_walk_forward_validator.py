@@ -14,12 +14,14 @@ def simple_timeseries_data():
     np.random.seed(42)
     n = 100
     dates = pd.date_range("2024-01-01", periods=n, freq="D")
-    df = pd.DataFrame({
-        "date": dates,
-        "value": np.arange(n) + np.random.randn(n) * 2,
-        "feature1": np.random.randn(n),
-        "feature2": np.random.randn(n),
-    })
+    df = pd.DataFrame(
+        {
+            "date": dates,
+            "value": np.arange(n) + np.random.randn(n) * 2,
+            "feature1": np.random.randn(n),
+            "feature2": np.random.randn(n),
+        }
+    )
     return df
 
 
@@ -35,12 +37,14 @@ def seasonal_timeseries_data():
     trend = 0.5 * t
     noise = np.random.randn(n) * 2
 
-    df = pd.DataFrame({
-        "date": dates,
-        "target": trend + seasonal + noise,
-        "feature1": np.random.randn(n),
-        "feature2": np.random.randn(n),
-    })
+    df = pd.DataFrame(
+        {
+            "date": dates,
+            "target": trend + seasonal + noise,
+            "feature1": np.random.randn(n),
+            "feature2": np.random.randn(n),
+        }
+    )
     return df
 
 
@@ -60,11 +64,7 @@ class TestWalkForwardValidator:
     def test_initialization_custom(self):
         """Test custom initialization."""
         validator = WalkForwardValidator(
-            initial_train_size=60,
-            horizon=7,
-            step_size=7,
-            window_type="sliding",
-            max_folds=5
+            initial_train_size=60, horizon=7, step_size=7, window_type="sliding", max_folds=5
         )
 
         assert validator.initial_train_size == 60
@@ -76,18 +76,12 @@ class TestWalkForwardValidator:
     def test_invalid_window_type_raises_error(self):
         """Test invalid window type raises error."""
         with pytest.raises(ValueError, match="window_type must be"):
-            WalkForwardValidator(
-                initial_train_size=50,
-                window_type="invalid"
-            )
+            WalkForwardValidator(initial_train_size=50, window_type="invalid")
 
     def test_split_expanding_window(self, simple_timeseries_data):
         """Test split with expanding window."""
         validator = WalkForwardValidator(
-            initial_train_size=30,
-            horizon=5,
-            step_size=5,
-            window_type="expanding"
+            initial_train_size=30, horizon=5, step_size=5, window_type="expanding"
         )
 
         splits = validator.split(simple_timeseries_data)
@@ -109,10 +103,7 @@ class TestWalkForwardValidator:
     def test_split_sliding_window(self, simple_timeseries_data):
         """Test split with sliding window."""
         validator = WalkForwardValidator(
-            initial_train_size=30,
-            horizon=5,
-            step_size=5,
-            window_type="sliding"
+            initial_train_size=30, horizon=5, step_size=5, window_type="sliding"
         )
 
         splits = validator.split(simple_timeseries_data)
@@ -125,12 +116,7 @@ class TestWalkForwardValidator:
 
     def test_split_respects_max_folds(self, simple_timeseries_data):
         """Test that split respects max_folds."""
-        validator = WalkForwardValidator(
-            initial_train_size=20,
-            horizon=5,
-            step_size=5,
-            max_folds=3
-        )
+        validator = WalkForwardValidator(initial_train_size=20, horizon=5, step_size=5, max_folds=3)
 
         splits = validator.split(simple_timeseries_data)
 
@@ -139,11 +125,7 @@ class TestWalkForwardValidator:
 
     def test_split_indices_are_sequential(self, simple_timeseries_data):
         """Test that split indices are sequential (no gaps)."""
-        validator = WalkForwardValidator(
-            initial_train_size=30,
-            horizon=5,
-            step_size=5
-        )
+        validator = WalkForwardValidator(initial_train_size=30, horizon=5, step_size=5)
 
         splits = validator.split(simple_timeseries_data)
 
@@ -157,11 +139,7 @@ class TestWalkForwardValidator:
 
     def test_split_no_overlap_between_train_test(self, simple_timeseries_data):
         """Test no overlap between train and test sets."""
-        validator = WalkForwardValidator(
-            initial_train_size=30,
-            horizon=5,
-            step_size=5
-        )
+        validator = WalkForwardValidator(initial_train_size=30, horizon=5, step_size=5)
 
         splits = validator.split(simple_timeseries_data)
 
@@ -173,11 +151,7 @@ class TestWalkForwardValidator:
 
     def test_validate_basic(self, simple_timeseries_data):
         """Test basic validation."""
-        validator = WalkForwardValidator(
-            initial_train_size=30,
-            horizon=5,
-            step_size=10
-        )
+        validator = WalkForwardValidator(initial_train_size=30, horizon=5, step_size=10)
 
         model = LinearRegression()
 
@@ -185,7 +159,7 @@ class TestWalkForwardValidator:
             data=simple_timeseries_data,
             target_col="value",
             model=model,
-            feature_cols=["feature1", "feature2"]
+            feature_cols=["feature1", "feature2"],
         )
 
         assert isinstance(results, dict)
@@ -201,11 +175,7 @@ class TestWalkForwardValidator:
 
     def test_validate_metrics_calculated(self, simple_timeseries_data):
         """Test that metrics are calculated correctly."""
-        validator = WalkForwardValidator(
-            initial_train_size=40,
-            horizon=5,
-            step_size=10
-        )
+        validator = WalkForwardValidator(initial_train_size=40, horizon=5, step_size=10)
 
         model = LinearRegression()
 
@@ -213,7 +183,7 @@ class TestWalkForwardValidator:
             data=simple_timeseries_data,
             target_col="value",
             model=model,
-            feature_cols=["feature1", "feature2"]
+            feature_cols=["feature1", "feature2"],
         )
 
         fold_metrics = results["fold_metrics"]
@@ -228,19 +198,11 @@ class TestWalkForwardValidator:
 
     def test_validate_overall_metrics(self, simple_timeseries_data):
         """Test overall metrics calculation."""
-        validator = WalkForwardValidator(
-            initial_train_size=40,
-            horizon=5,
-            step_size=10
-        )
+        validator = WalkForwardValidator(initial_train_size=40, horizon=5, step_size=10)
 
         model = LinearRegression()
 
-        results = validator.validate(
-            data=simple_timeseries_data,
-            target_col="value",
-            model=model
-        )
+        results = validator.validate(data=simple_timeseries_data, target_col="value", model=model)
 
         overall_metrics = results["overall_metrics"]
 
@@ -254,38 +216,23 @@ class TestWalkForwardValidator:
 
     def test_validate_predictions_actuals_length(self, simple_timeseries_data):
         """Test predictions and actuals have same length."""
-        validator = WalkForwardValidator(
-            initial_train_size=40,
-            horizon=5,
-            step_size=10
-        )
+        validator = WalkForwardValidator(initial_train_size=40, horizon=5, step_size=10)
 
         model = LinearRegression()
 
-        results = validator.validate(
-            data=simple_timeseries_data,
-            target_col="value",
-            model=model
-        )
+        results = validator.validate(data=simple_timeseries_data, target_col="value", model=model)
 
         # Predictions and actuals should have same length
         assert len(results["predictions"]) == len(results["actuals"])
 
     def test_cross_val_score(self, simple_timeseries_data):
         """Test cross_val_score method."""
-        validator = WalkForwardValidator(
-            initial_train_size=40,
-            horizon=5,
-            step_size=10
-        )
+        validator = WalkForwardValidator(initial_train_size=40, horizon=5, step_size=10)
 
         model = LinearRegression()
 
         scores = validator.cross_val_score(
-            data=simple_timeseries_data,
-            target_col="value",
-            model=model,
-            scoring="mae"
+            data=simple_timeseries_data, target_col="value", model=model, scoring="mae"
         )
 
         assert isinstance(scores, np.ndarray)
@@ -295,20 +242,13 @@ class TestWalkForwardValidator:
 
     def test_cross_val_score_different_metrics(self, simple_timeseries_data):
         """Test cross_val_score with different metrics."""
-        validator = WalkForwardValidator(
-            initial_train_size=40,
-            horizon=5,
-            step_size=10
-        )
+        validator = WalkForwardValidator(initial_train_size=40, horizon=5, step_size=10)
 
         model = LinearRegression()
 
         for metric in ["mae", "mse", "rmse"]:
             scores = validator.cross_val_score(
-                data=simple_timeseries_data,
-                target_col="value",
-                model=model,
-                scoring=metric
+                data=simple_timeseries_data, target_col="value", model=model, scoring=metric
             )
             assert isinstance(scores, np.ndarray)
             assert len(scores) > 0
@@ -323,16 +263,12 @@ class TestWalkForwardValidator:
                 data=simple_timeseries_data,
                 target_col="value",
                 model=model,
-                scoring="invalid_metric"
+                scoring="invalid_metric",
             )
 
     def test_get_train_test_split_info(self, simple_timeseries_data):
         """Test getting split information."""
-        validator = WalkForwardValidator(
-            initial_train_size=30,
-            horizon=5,
-            step_size=10
-        )
+        validator = WalkForwardValidator(initial_train_size=30, horizon=5, step_size=10)
 
         split_info = validator.get_train_test_split_info(simple_timeseries_data)
 
@@ -347,40 +283,26 @@ class TestWalkForwardValidator:
 
     def test_validate_with_fit_params(self, simple_timeseries_data):
         """Test validation with fit parameters."""
-        validator = WalkForwardValidator(
-            initial_train_size=40,
-            horizon=5,
-            step_size=10
-        )
+        validator = WalkForwardValidator(initial_train_size=40, horizon=5, step_size=10)
 
         model = LinearRegression()
         fit_params = {}  # LinearRegression doesn't need extra params
 
         results = validator.validate(
-            data=simple_timeseries_data,
-            target_col="value",
-            model=model,
-            fit_params=fit_params
+            data=simple_timeseries_data, target_col="value", model=model, fit_params=fit_params
         )
 
         assert "fold_metrics" in results
 
     def test_validate_auto_feature_selection(self, simple_timeseries_data):
         """Test validation with automatic feature selection."""
-        validator = WalkForwardValidator(
-            initial_train_size=40,
-            horizon=5,
-            step_size=10
-        )
+        validator = WalkForwardValidator(initial_train_size=40, horizon=5, step_size=10)
 
         model = LinearRegression()
 
         # Don't specify feature_cols (should use all except target)
         results = validator.validate(
-            data=simple_timeseries_data,
-            target_col="value",
-            model=model,
-            feature_cols=None
+            data=simple_timeseries_data, target_col="value", model=model, feature_cols=None
         )
 
         assert "fold_metrics" in results
@@ -388,11 +310,7 @@ class TestWalkForwardValidator:
     def test_different_horizons(self, simple_timeseries_data):
         """Test with different forecast horizons."""
         for horizon in [1, 3, 7]:
-            validator = WalkForwardValidator(
-                initial_train_size=40,
-                horizon=horizon,
-                step_size=10
-            )
+            validator = WalkForwardValidator(initial_train_size=40, horizon=horizon, step_size=10)
 
             splits = validator.split(simple_timeseries_data)
 
@@ -403,11 +321,7 @@ class TestWalkForwardValidator:
     def test_different_step_sizes(self, simple_timeseries_data):
         """Test with different step sizes."""
         for step_size in [1, 5, 10]:
-            validator = WalkForwardValidator(
-                initial_train_size=40,
-                horizon=5,
-                step_size=step_size
-            )
+            validator = WalkForwardValidator(initial_train_size=40, horizon=5, step_size=step_size)
 
             splits = validator.split(simple_timeseries_data)
 
@@ -417,17 +331,11 @@ class TestWalkForwardValidator:
     def test_expanding_vs_sliding_window_difference(self, simple_timeseries_data):
         """Test difference between expanding and sliding windows."""
         expanding_validator = WalkForwardValidator(
-            initial_train_size=30,
-            horizon=5,
-            step_size=5,
-            window_type="expanding"
+            initial_train_size=30, horizon=5, step_size=5, window_type="expanding"
         )
 
         sliding_validator = WalkForwardValidator(
-            initial_train_size=30,
-            horizon=5,
-            step_size=5,
-            window_type="sliding"
+            initial_train_size=30, horizon=5, step_size=5, window_type="sliding"
         )
 
         expanding_splits = expanding_validator.split(simple_timeseries_data)
@@ -444,16 +352,11 @@ class TestWalkForwardValidator:
 
     def test_short_data_handling(self):
         """Test handling of short data."""
-        short_data = pd.DataFrame({
-            "value": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-            "feature": np.random.randn(10)
-        })
-
-        validator = WalkForwardValidator(
-            initial_train_size=5,
-            horizon=2,
-            step_size=1
+        short_data = pd.DataFrame(
+            {"value": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "feature": np.random.randn(10)}
         )
+
+        validator = WalkForwardValidator(initial_train_size=5, horizon=2, step_size=1)
 
         splits = validator.split(short_data)
 
@@ -462,19 +365,11 @@ class TestWalkForwardValidator:
 
     def test_validation_fold_count_matches_splits(self, simple_timeseries_data):
         """Test that validation fold count matches splits."""
-        validator = WalkForwardValidator(
-            initial_train_size=30,
-            horizon=5,
-            step_size=10
-        )
+        validator = WalkForwardValidator(initial_train_size=30, horizon=5, step_size=10)
 
         model = LinearRegression()
 
-        results = validator.validate(
-            data=simple_timeseries_data,
-            target_col="value",
-            model=model
-        )
+        results = validator.validate(data=simple_timeseries_data, target_col="value", model=model)
 
         splits = validator.split(simple_timeseries_data)
 
@@ -484,17 +379,13 @@ class TestWalkForwardValidator:
     def test_seasonal_data_validation(self, seasonal_timeseries_data):
         """Test validation on seasonal data."""
         validator = WalkForwardValidator(
-            initial_train_size=50,
-            horizon=14,  # Two weeks
-            step_size=7   # Weekly
+            initial_train_size=50, horizon=14, step_size=7  # Two weeks  # Weekly
         )
 
         model = LinearRegression()
 
         results = validator.validate(
-            data=seasonal_timeseries_data,
-            target_col="target",
-            model=model
+            data=seasonal_timeseries_data, target_col="target", model=model
         )
 
         # Should produce valid results

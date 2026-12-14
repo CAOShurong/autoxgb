@@ -94,7 +94,7 @@ class PipelineEngine:
         """Save a pipeline definition."""
         self._pipelines[pipeline.id] = pipeline
 
-        if self._use_storage:
+        if self._storage is not None:
             self._storage.save_pipeline(pipeline.id, pipeline.to_dict())
         else:
             # Fallback to local file
@@ -111,7 +111,7 @@ class PipelineEngine:
 
         data = None
 
-        if self._use_storage:
+        if self._storage is not None:
             data = self._storage.load_pipeline(pipeline_id)
         else:
             # Fallback to local file
@@ -131,7 +131,7 @@ class PipelineEngine:
         """List all saved pipelines."""
         pipelines = []
 
-        if self._use_storage:
+        if self._storage is not None:
             pipeline_ids = self._storage.list_pipelines()
             for pid in pipeline_ids:
                 data = self._storage.load_pipeline(pid)
@@ -157,7 +157,7 @@ class PipelineEngine:
         if pipeline_id in self._pipelines:
             del self._pipelines[pipeline_id]
 
-        if self._use_storage:
+        if self._storage is not None:
             return self._storage.delete_pipeline(pipeline_id)
         else:
             # Fallback to local file
@@ -210,9 +210,7 @@ class PipelineEngine:
                         run.step_results[step.id] = StepResult(status=StepStatus.SKIPPED)
                         continue
                     else:
-                        raise RuntimeError(
-                            f"Step '{step.name}' dependencies failed"
-                        )
+                        raise RuntimeError(f"Step '{step.name}' dependencies failed")
 
                 # Execute step
                 progress = int((i / total_steps) * 100)
@@ -333,7 +331,10 @@ class PipelineEngine:
                         elif strategy == "zero":
                             df[col].fillna(0, inplace=True)
                     else:
-                        df[col].fillna(df[col].mode()[0] if len(df[col].mode()) > 0 else "unknown", inplace=True)
+                        df[col].fillna(
+                            df[col].mode()[0] if len(df[col].mode()) > 0 else "unknown",
+                            inplace=True,
+                        )
 
         # Remove duplicates
         if config.get("remove_duplicates", False):
@@ -393,6 +394,7 @@ class PipelineEngine:
             cols_to_scale = [c for c in numeric_cols if c != target_col]
 
             from sklearn.preprocessing import StandardScaler
+
             scaler = StandardScaler()
             df[cols_to_scale] = scaler.fit_transform(df[cols_to_scale])
             context["scaler"] = scaler
@@ -439,6 +441,7 @@ class PipelineEngine:
             y_test = df_sorted.iloc[split_idx:][target_column]
         else:
             from sklearn.model_selection import train_test_split
+
             X_train, X_test, y_train, y_test = train_test_split(
                 X, y, test_size=test_size, random_state=random_state
             )
@@ -586,6 +589,7 @@ class PipelineEngine:
         func_name = config.get("function_name")
         if func_name:
             import importlib
+
             module_name = config.get("module", "autoxgb.pipelines.custom_steps")
             try:
                 module = importlib.import_module(module_name)
@@ -611,7 +615,7 @@ class PipelineEngine:
 
     def _save_run(self, run: PipelineRun):
         """Save run to storage."""
-        if self._use_storage:
+        if self._storage is not None:
             self._storage.save_run(run.id, run.to_dict())
         else:
             # Fallback to local file

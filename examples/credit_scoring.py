@@ -45,7 +45,9 @@ def make_applications(n: int = 12_000, seed: int = 11) -> pd.DataFrame:
     utilisation = np.clip(rng.beta(2, 3, n), 0, 1)
     delinquencies = rng.poisson(0.3, n)
     inquiries = rng.poisson(1.2, n)
-    employment = rng.choice(["employed", "self_employed", "unemployed", "retired"], n, p=[0.7, 0.15, 0.07, 0.08])
+    employment = rng.choice(
+        ["employed", "self_employed", "unemployed", "retired"], n, p=[0.7, 0.15, 0.07, 0.08]
+    )
 
     logit = (
         -2.6
@@ -101,7 +103,9 @@ def main() -> None:
     )
     model_id = record["model_id"]
     tv = record["template_validation"]
-    print(f"\nTemplate check: valid={tv['valid']}, missing optional={sorted(tv['missing_optional'])}")
+    print(
+        f"\nTemplate check: valid={tv['valid']}, missing optional={sorted(tv['missing_optional'])}"
+    )
     print(record["validation"]["description"])
     wf = record["walk_forward"]
     print(f"Walk-forward log loss: {wf['mean']['log_loss']:.4f} (sd {wf['std']['log_loss']:.4f})")

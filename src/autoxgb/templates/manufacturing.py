@@ -1,5 +1,7 @@
 """Manufacturing domain templates."""
 
+from typing import Any
+
 import numpy as np
 import pandas as pd
 
@@ -151,7 +153,7 @@ class ManufacturingTemplate(DomainTemplate):
     def _run_compliance_check(
         self,
         check_name: str,
-        model: any,
+        model: Any,
         data: pd.DataFrame,
     ) -> dict:
         """Run manufacturing-specific compliance checks.
@@ -179,9 +181,11 @@ class ManufacturingTemplate(DomainTemplate):
             return {
                 "check": check_name,
                 "passed": has_traceability,
-                "message": "Batch traceability required for manufacturing quality systems"
-                if has_traceability
-                else "Missing batch/lot tracking fields",
+                "message": (
+                    "Batch traceability required for manufacturing quality systems"
+                    if has_traceability
+                    else "Missing batch/lot tracking fields"
+                ),
                 "warning": not has_traceability,
             }
 
@@ -318,9 +322,7 @@ class PredictiveMaintenanceTemplate(DomainTemplate):
         if "failure_count" in df.columns:
             health_indicators.append((df["failure_count"] > 2).astype(int))
         if "vibration" in df.columns:
-            health_indicators.append(
-                (df["vibration"] > df["vibration"].quantile(0.8)).astype(int)
-            )
+            health_indicators.append((df["vibration"] > df["vibration"].quantile(0.8)).astype(int))
 
         if health_indicators:
             df["health_risk_score"] = sum(health_indicators)
@@ -330,7 +332,7 @@ class PredictiveMaintenanceTemplate(DomainTemplate):
     def _run_compliance_check(
         self,
         check_name: str,
-        model: any,
+        model: Any,
         data: pd.DataFrame,
     ) -> dict:
         """Run predictive maintenance compliance checks.

@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pandas as pd
 
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--csv-out", type=Path, default=None, help="Also write the panel to CSV")
@@ -58,7 +59,7 @@ def main() -> None:
     print("\nOut-of-time holdout:")
     for k in ("accuracy", "roc_auc", "log_loss"):
         print(f"  {k:9s} {trainer.training_metrics[k]:.4f}")
-    base_rate = (y.iloc[-len(trainer.holdout_features_):] == 1).mean()
+    base_rate = (y.iloc[-len(trainer.holdout_features_) :] == 1).mean()
     print(f"  share of 'up' weeks in holdout: {base_rate:.4f}")
 
 

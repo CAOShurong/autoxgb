@@ -92,7 +92,9 @@ def test_full_tool_flow(tmp_path, credit_csv):
             tools = {t.name for t in (await c.list_tools()).tools}
             assert EXPECTED_TOOLS <= tools
 
-            prof = _payload(await c.call_tool("profile_dataset", {"path": str(credit_csv), "target": "default"}))
+            prof = _payload(
+                await c.call_tool("profile_dataset", {"path": str(credit_csv), "target": "default"})
+            )
             assert prof["n_rows"] == 360
             assert prof["target"]["suggested_task"] == "classification"
             assert "application_date" in prof["likely_time_columns"]
@@ -133,8 +135,13 @@ def test_full_tool_flow(tmp_path, credit_csv):
                     {
                         "model_id": model_id,
                         "records": [
-                            {"application_date": "2020-01-01", "utilization_rate": 0.9,
-                             "income": 30000, "late_payments": 3, "region": "north"}
+                            {
+                                "application_date": "2020-01-01",
+                                "utilization_rate": 0.9,
+                                "income": 30000,
+                                "late_payments": 3,
+                                "region": "north",
+                            }
                         ],
                     },
                 )

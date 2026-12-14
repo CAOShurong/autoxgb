@@ -8,7 +8,16 @@ Usage:
     autoxgb serve --port 8000
 """
 
-from fastapi import FastAPI, HTTPException, UploadFile, File, WebSocket, WebSocketDisconnect, APIRouter, BackgroundTasks
+from fastapi import (
+    FastAPI,
+    HTTPException,
+    UploadFile,
+    File,
+    WebSocket,
+    WebSocketDisconnect,
+    APIRouter,
+    BackgroundTasks,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -29,16 +38,11 @@ from autoxgb.assistant import ConversationalAssistant, SuggestionsEngine
 from autoxgb.pipelines import PipelineEngine, PipelineTemplates
 
 
-def create_app(
-    data_dir: str = "./data",
-    cors_origins: List[str] = None
-) -> FastAPI:
+def create_app(data_dir: str = "./data", cors_origins: Optional[List[str]] = None) -> FastAPI:
     """Create and configure the FastAPI application."""
 
     app = FastAPI(
-        title="AutoXGBoost API",
-        description="ML API for AutoXGBoost Studio",
-        version="1.0.0"
+        title="AutoXGBoost API", description="ML API for AutoXGBoost Studio", version="1.0.0"
     )
 
     # CORS configuration
@@ -69,7 +73,8 @@ def create_app(
         conn.row_factory = sqlite3.Row
         c = conn.cursor()
 
-        c.execute('''
+        c.execute(
+            """
             CREATE TABLE IF NOT EXISTS datasets (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
@@ -83,9 +88,11 @@ def create_app(
                 description TEXT,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
-        ''')
+        """
+        )
 
-        c.execute('''
+        c.execute(
+            """
             CREATE TABLE IF NOT EXISTS experiments (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
@@ -103,9 +110,11 @@ def create_app(
                 completed_at TIMESTAMP,
                 FOREIGN KEY (dataset_id) REFERENCES datasets(id)
             )
-        ''')
+        """
+        )
 
-        c.execute('''
+        c.execute(
+            """
             CREATE TABLE IF NOT EXISTS models (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
@@ -117,9 +126,11 @@ def create_app(
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (experiment_id) REFERENCES experiments(id)
             )
-        ''')
+        """
+        )
 
-        c.execute('''
+        c.execute(
+            """
             CREATE TABLE IF NOT EXISTS suggestions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 dataset_id INTEGER,
@@ -131,7 +142,8 @@ def create_app(
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (dataset_id) REFERENCES datasets(id)
             )
-        ''')
+        """
+        )
 
         conn.commit()
         conn.close()
@@ -199,12 +211,16 @@ def create_app(
         datasets_count = c.execute("SELECT COUNT(*) FROM datasets").fetchone()[0]
         experiments_count = c.execute("SELECT COUNT(*) FROM experiments").fetchone()[0]
         models_count = c.execute("SELECT COUNT(*) FROM models").fetchone()[0]
-        completed_count = c.execute("SELECT COUNT(*) FROM experiments WHERE status = 'completed'").fetchone()[0]
+        completed_count = c.execute(
+            "SELECT COUNT(*) FROM experiments WHERE status = 'completed'"
+        ).fetchone()[0]
 
-        recent_experiments = c.execute('''
+        recent_experiments = c.execute(
+            """
             SELECT id, name, status, progress, created_at
             FROM experiments ORDER BY created_at DESC LIMIT 5
-        ''').fetchall()
+        """
+        ).fetchall()
 
         conn.close()
 
@@ -269,12 +285,10 @@ def create_app(
 
     @api.post("/datasets")
     async def upload_dataset(
-        file: UploadFile = File(...),
-        name: str = None,
-        description: str = ""
+        file: UploadFile = File(...), name: Optional[str] = None, description: str = ""
     ):
         """Upload a new dataset."""
-        if not file.filename.endswith(('.csv', '.parquet')):
+        if not file.filename or not file.filename.endswith((".csv", ".parquet")):
             raise HTTPException(status_code=400, detail="Only CSV and Parquet files are supported")
 
         # Generate unique filename
@@ -306,20 +320,23 @@ def create_app(
         # Save to database
         conn = get_db()
         c = conn.cursor()
-        c.execute('''
+        c.execute(
+            """
             INSERT INTO datasets (name, filename, filepath, rows, columns, file_size, column_names, column_types, description)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ''', (
-            name or file.filename,
-            file.filename,
-            str(filepath),
-            rows,
-            columns,
-            file_size,
-            json.dumps(column_names),
-            json.dumps(column_types),
-            description,
-        ))
+        """,
+            (
+                name or file.filename,
+                file.filename,
+                str(filepath),
+                rows,
+                columns,
+                file_size,
+                json.dumps(column_names),
+                json.dumps(column_types),
+                description,
+            ),
+        )
         dataset_id = c.lastrowid
         conn.commit()
         conn.close()
@@ -387,23 +404,32 @@ def create_app(
 
         for s in suggestions:
             # Convert enum values to strings for SQLite
-            category = s.type.value if hasattr(s, 'type') and hasattr(s.type, 'value') else 'general'
-            priority = s.priority.value if hasattr(s, 'priority') and hasattr(s.priority, 'value') else 'medium'
-            title = s.title if hasattr(s, 'title') else str(s)
-            description = s.description if hasattr(s, 'description') else ''
-            action = str(s.action) if hasattr(s, 'action') and s.action else ''
+            category = (
+                s.type.value if hasattr(s, "type") and hasattr(s.type, "value") else "general"
+            )
+            priority = (
+                s.priority.value
+                if hasattr(s, "priority") and hasattr(s.priority, "value")
+                else "medium"
+            )
+            title = s.title if hasattr(s, "title") else str(s)
+            description = s.description if hasattr(s, "description") else ""
+            action = str(s.action) if hasattr(s, "action") and s.action else ""
 
-            c.execute('''
+            c.execute(
+                """
                 INSERT INTO suggestions (dataset_id, category, priority, title, description, action)
                 VALUES (?, ?, ?, ?, ?, ?)
-            ''', (
-                dataset_id,
-                category,
-                priority,
-                title,
-                description,
-                action,
-            ))
+            """,
+                (
+                    dataset_id,
+                    category,
+                    priority,
+                    title,
+                    description,
+                    action,
+                ),
+            )
 
         conn.commit()
         conn.close()
@@ -412,14 +438,22 @@ def create_app(
             "dataset_id": dataset_id,
             "suggestions": [
                 {
-                    "category": s.type.value if hasattr(s, 'type') and hasattr(s.type, 'value') else 'general',
-                    "priority": s.priority.value if hasattr(s, 'priority') and hasattr(s.priority, 'value') else 'medium',
-                    "title": s.title if hasattr(s, 'title') else str(s),
-                    "description": s.description if hasattr(s, 'description') else '',
-                    "impact": s.impact if hasattr(s, 'impact') else '',
+                    "category": (
+                        s.type.value
+                        if hasattr(s, "type") and hasattr(s.type, "value")
+                        else "general"
+                    ),
+                    "priority": (
+                        s.priority.value
+                        if hasattr(s, "priority") and hasattr(s.priority, "value")
+                        else "medium"
+                    ),
+                    "title": s.title if hasattr(s, "title") else str(s),
+                    "description": s.description if hasattr(s, "description") else "",
+                    "impact": s.impact if hasattr(s, "impact") else "",
                 }
                 for s in suggestions
-            ]
+            ],
         }
 
     @api.get("/datasets/{dataset_id}/suggestions")
@@ -441,12 +475,14 @@ def create_app(
         """List all experiments."""
         conn = get_db()
         c = conn.cursor()
-        rows = c.execute('''
+        rows = c.execute(
+            """
             SELECT e.*, d.name as dataset_name
             FROM experiments e
             LEFT JOIN datasets d ON e.dataset_id = d.id
             ORDER BY e.created_at DESC
-        ''').fetchall()
+        """
+        ).fetchall()
         conn.close()
 
         experiments = []
@@ -454,7 +490,9 @@ def create_app(
             e = dict(row)
             e["config"] = json.loads(e["config"]) if e["config"] else {}
             e["metrics"] = json.loads(e["metrics"]) if e["metrics"] else {}
-            e["featureImportance"] = json.loads(e["feature_importance"]) if e["feature_importance"] else []
+            e["featureImportance"] = (
+                json.loads(e["feature_importance"]) if e["feature_importance"] else []
+            )
             e["datasetName"] = e.get("dataset_name", "Unknown")
             e["targetColumn"] = e.get("target_column", "")
             e["createdAt"] = e.get("created_at", "")
@@ -469,12 +507,15 @@ def create_app(
         """Get experiment by ID."""
         conn = get_db()
         c = conn.cursor()
-        row = c.execute('''
+        row = c.execute(
+            """
             SELECT e.*, d.name as dataset_name, d.filepath as dataset_path
             FROM experiments e
             LEFT JOIN datasets d ON e.dataset_id = d.id
             WHERE e.id = ?
-        ''', (experiment_id,)).fetchone()
+        """,
+            (experiment_id,),
+        ).fetchone()
         conn.close()
 
         if not row:
@@ -483,7 +524,9 @@ def create_app(
         e = dict(row)
         e["config"] = json.loads(e["config"]) if e["config"] else {}
         e["metrics"] = json.loads(e["metrics"]) if e["metrics"] else {}
-        e["featureImportance"] = json.loads(e["feature_importance"]) if e["feature_importance"] else []
+        e["featureImportance"] = (
+            json.loads(e["feature_importance"]) if e["feature_importance"] else []
+        )
 
         return e
 
@@ -508,16 +551,19 @@ def create_app(
             "frequency": request.frequency,
         }
 
-        c.execute('''
+        c.execute(
+            """
             INSERT INTO experiments (name, dataset_id, target_column, task, status, config)
             VALUES (?, ?, ?, ?, 'running', ?)
-        ''', (
-            request.name,
-            request.dataset_id,
-            request.target_column,
-            request.task,
-            json.dumps(config),
-        ))
+        """,
+            (
+                request.name,
+                request.dataset_id,
+                request.target_column,
+                request.task,
+                json.dumps(config),
+            ),
+        )
         experiment_id = c.lastrowid
         conn.commit()
         conn.close()
@@ -542,14 +588,14 @@ def create_app(
             "id": experiment_id,
             "name": request.name,
             "status": "running",
-            "message": "Training started"
+            "message": "Training started",
         }
 
     def train_experiment_sync(
         experiment_id: int,
         dataset_path: str,
         target_column: str,
-        task: str,
+        task: Optional[str],
         n_trials: int,
         test_size: float,
         get_db_func,
@@ -562,9 +608,12 @@ def create_app(
 
         def update_progress(progress: int, message: str, status: str = "running"):
             """Update experiment progress in database."""
-            c.execute('''
+            c.execute(
+                """
                 UPDATE experiments SET progress = ?, message = ?, status = ? WHERE id = ?
-            ''', (progress, message, status, experiment_id))
+            """,
+                (progress, message, status, experiment_id),
+            )
             conn.commit()
 
         try:
@@ -581,8 +630,8 @@ def create_app(
 
             # Determine task
             actual_task = task
-            if task == "auto":
-                if y.dtype == 'object' or y.nunique() < 20:
+            if actual_task is None or actual_task == "auto":
+                if y.dtype == "object" or y.nunique() < 20:
                     actual_task = "classification"
                 else:
                     actual_task = "regression"
@@ -600,9 +649,7 @@ def create_app(
                 pct = 20 + int(60 * p["trial"] / max(1, p["n_trials"]))
                 best = p.get("best_value")
                 best_txt = f", best {p['metric']} {abs(best):.4f}" if best is not None else ""
-                update_progress(
-                    pct, f"Optuna trial {p['trial']}/{p['n_trials']}{best_txt}"
-                )
+                update_progress(pct, f"Optuna trial {p['trial']}/{p['n_trials']}{best_txt}")
 
             trainer.fit(X, y, test_size=test_size, progress_callback=on_trial)
 
@@ -622,6 +669,7 @@ def create_app(
             try:
                 from autoxgb.explainability.shap_analyzer import SHAPAnalyzer
 
+                assert trainer.preprocessor is not None and trainer.holdout_features_ is not None
                 X_hold = trainer.preprocessor.transform(trainer.holdout_features_)
                 if len(X_hold) > 500:
                     X_hold = X_hold.sample(n=500, random_state=0)
@@ -629,7 +677,7 @@ def create_app(
                 analyzer.explain(X_hold)
                 imp = analyzer.get_feature_importance().head(20)
                 feature_importance = [
-                    {"feature": r.feature, "importance": float(r.importance), "kind": "mean_abs_shap"}
+                    {"feature": r.feature, "importance": float(r.importance), "kind": "mean_abs_shap"}  # type: ignore[arg-type]  # pandas-stubs: itertuples fields are Scalar
                     for r in imp.itertuples()
                 ]
             except Exception:
@@ -645,7 +693,9 @@ def create_app(
                     ]
 
             # Validation scheme + walk-forward folds live in the experiment config
-            row = c.execute("SELECT config FROM experiments WHERE id = ?", (experiment_id,)).fetchone()
+            row = c.execute(
+                "SELECT config FROM experiments WHERE id = ?", (experiment_id,)
+            ).fetchone()
             config = json.loads(row["config"]) if row and row["config"] else {}
             config["validation"] = trainer.validation_summary()
             config["walk_forward"] = trainer.walk_forward_results
@@ -657,39 +707,48 @@ def create_app(
             update_progress(95, "Saving results...")
 
             # Update experiment
-            c.execute('''
+            c.execute(
+                """
                 UPDATE experiments
                 SET status = 'completed', progress = 100, metrics = ?, model_path = ?,
                     feature_importance = ?, completed_at = ?, task = ?, message = ?
                 WHERE id = ?
-            ''', (
-                json.dumps(metrics),
-                str(model_path),
-                json.dumps(feature_importance),
-                datetime.now().isoformat(),
-                actual_task,
-                "Training complete!",
-                experiment_id,
-            ))
+            """,
+                (
+                    json.dumps(metrics),
+                    str(model_path),
+                    json.dumps(feature_importance),
+                    datetime.now().isoformat(),
+                    actual_task,
+                    "Training complete!",
+                    experiment_id,
+                ),
+            )
 
             # Create model record
-            c.execute('''
+            c.execute(
+                """
                 INSERT INTO models (name, experiment_id, filepath, task, metrics)
                 VALUES (?, ?, ?, ?, ?)
-            ''', (
-                f"Model from Experiment {experiment_id}",
-                experiment_id,
-                str(model_path),
-                actual_task,
-                json.dumps(metrics),
-            ))
+            """,
+                (
+                    f"Model from Experiment {experiment_id}",
+                    experiment_id,
+                    str(model_path),
+                    actual_task,
+                    json.dumps(metrics),
+                ),
+            )
 
             conn.commit()
 
         except Exception as e:
-            c.execute('''
+            c.execute(
+                """
                 UPDATE experiments SET status = 'failed', message = ?, progress = 0 WHERE id = ?
-            ''', (str(e), experiment_id))
+            """,
+                (str(e), experiment_id),
+            )
             conn.commit()
 
         finally:
@@ -748,14 +807,18 @@ def create_app(
             feature_importance={f["feature"]: f["importance"] for f in importance},
         )
         card.add_hyperparameters(trainer.best_params or {})
-        card.add_intended_use([
-            f"Decision support for predicting `{row['target_column']}` on data like "
-            f"`{row['dataset_name']}`. Outputs should be reviewed by a qualified person.",
-        ])
-        card.add_limitations([
-            "Metrics are historical estimates on the validation scheme above, not guarantees.",
-            "Re-validate after any change in data source, population or market regime.",
-        ])
+        card.add_intended_use(
+            [
+                f"Decision support for predicting `{row['target_column']}` on data like "
+                f"`{row['dataset_name']}`. Outputs should be reviewed by a qualified person.",
+            ]
+        )
+        card.add_limitations(
+            [
+                "Metrics are historical estimates on the validation scheme above, not guarantees.",
+                "Re-validate after any change in data source, population or market regime.",
+            ]
+        )
         text = card.generate()
         if importance and importance[0].get("kind") == "mean_abs_shap":
             text = text.replace(
@@ -797,11 +860,11 @@ def create_app(
     # Models
     # ============================================================
 
-    _MODEL_SELECT = '''
+    _MODEL_SELECT = """
         SELECT m.*, e.name as experiment_name
         FROM models m
         LEFT JOIN experiments e ON m.experiment_id = e.id
-    '''
+    """
 
     def _model_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
         """Serialise a models row in the camelCase shape the Studio expects."""
@@ -920,12 +983,12 @@ def create_app(
             raise HTTPException(status_code=422, detail=f"Prediction failed: {exc}")
 
         result: Dict[str, Any] = {
-            "predictions": predictions.tolist() if hasattr(predictions, 'tolist') else list(predictions)
+            "predictions": (
+                predictions.tolist() if hasattr(predictions, "tolist") else list(predictions)
+            )
         }
         if trainer.task == "classification" and trainer.classes_ is not None:
-            result["classes"] = [
-                c.item() if hasattr(c, "item") else c for c in trainer.classes_
-            ]
+            result["classes"] = [c.item() if hasattr(c, "item") else c for c in trainer.classes_]
             result["probabilities"] = trainer.predict_proba(df).tolist()
         return result
 
@@ -942,7 +1005,9 @@ def create_app(
         if request.context.get("dataset_id"):
             conn = get_db()
             c = conn.cursor()
-            row = c.execute("SELECT * FROM datasets WHERE id = ?", (request.context["dataset_id"],)).fetchone()
+            row = c.execute(
+                "SELECT * FROM datasets WHERE id = ?", (request.context["dataset_id"],)
+            ).fetchone()
             conn.close()
 
             if row:
@@ -961,7 +1026,7 @@ def create_app(
         return {
             "message": response.get("message", ""),
             "intent": response.get("intent", "unknown"),
-            "actions": response.get("actions", [])
+            "actions": response.get("actions", []),
         }
 
     # ============================================================
@@ -1026,11 +1091,7 @@ def create_app(
 
     @app.get("/")
     async def root():
-        return {
-            "name": "AutoXGBoost API",
-            "version": "1.0.0",
-            "docs": "/docs"
-        }
+        return {"name": "AutoXGBoost API", "version": "1.0.0", "docs": "/docs"}
 
     @app.get("/health")
     async def health():

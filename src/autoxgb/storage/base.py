@@ -11,6 +11,7 @@ from enum import Enum
 
 class StorageType(Enum):
     """Supported storage backend types."""
+
     LOCAL = "local"
     S3 = "s3"
     # Future backends (not yet implemented):
@@ -29,6 +30,7 @@ class StorageConfig:
         credentials: Optional credentials dict (for cloud storage)
         options: Additional backend-specific options
     """
+
     storage_type: StorageType = StorageType.LOCAL
     base_path: str = "./data"
     credentials: Optional[Dict[str, str]] = None
@@ -59,7 +61,9 @@ class StorageBackend(ABC):
         self.config = config
 
     @abstractmethod
-    def save(self, key: str, data: Union[bytes, str, Dict], content_type: str = "application/json") -> str:
+    def save(
+        self, key: str, data: Union[bytes, str, Dict], content_type: str = "application/json"
+    ) -> str:
         """Save data to storage.
 
         Args:

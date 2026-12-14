@@ -9,7 +9,7 @@ This module provides comprehensive dataset analysis including:
 """
 
 from pathlib import Path
-from typing import Any, Dict, Optional, Union
+from typing import Any, Dict, List, Optional, Union, cast
 
 import numpy as np
 import pandas as pd
@@ -82,17 +82,21 @@ class DatasetDiagnostics:
         missing_info = []
         for col in self.data.columns:
             if missing_counts[col] > 0:
-                missing_info.append({
-                    "column": col,
-                    "missing_count": int(missing_counts[col]),
-                    "missing_percentage": float(missing_percentages[col]),
-                })
+                missing_info.append(
+                    {
+                        "column": col,
+                        "missing_count": int(missing_counts[col]),
+                        "missing_percentage": float(missing_percentages[col]),
+                    }
+                )
 
         return {
             "total_missing": int(self.data.isnull().sum().sum()),
             "columns_with_missing": len([c for c in missing_counts.index if missing_counts[c] > 0]),
             "missing_by_column": missing_info,
-            "overall_missing_percentage": float((self.data.isnull().sum().sum() / self.data.size) * 100),
+            "overall_missing_percentage": float(
+                (self.data.isnull().sum().sum() / self.data.size) * 100
+            ),
         }
 
     def _analyze_data_types(self) -> Dict[str, Any]:
@@ -100,7 +104,9 @@ class DatasetDiagnostics:
         type_counts = self.data.dtypes.value_counts()
 
         numerical_cols = self.data.select_dtypes(include=[np.number]).columns.tolist()
-        categorical_cols = self.data.select_dtypes(include=["object", "category", "string"]).columns.tolist()
+        categorical_cols = self.data.select_dtypes(
+            include=["object", "category", "string"]
+        ).columns.tolist()
         datetime_cols = self.data.select_dtypes(include=["datetime64"]).columns.tolist()
 
         return {
@@ -136,8 +142,8 @@ class DatasetDiagnostics:
                 "max": float(series.max()),
                 "q25": float(series.quantile(0.25)),
                 "q75": float(series.quantile(0.75)),
-                "skewness": float(series.skew()),
-                "kurtosis": float(series.kurtosis()),
+                "skewness": float(series.skew()),  # type: ignore[arg-type]  # pandas-stubs: skew() is a broad Scalar
+                "kurtosis": float(series.kurtosis()),  # type: ignore[arg-type]  # pandas-stubs: kurtosis() is a broad Scalar
                 "zeros": int((series == 0).sum()),
                 "zeros_percentage": float(((series == 0).sum() / len(series)) * 100),
             }
@@ -177,8 +183,16 @@ class DatasetDiagnostics:
                 "n_unique": int(series.nunique()),
                 "most_frequent": str(value_counts.index[0]) if len(value_counts) > 0 else None,
                 "most_frequent_count": int(value_counts.iloc[0]) if len(value_counts) > 0 else 0,
-                "most_frequent_percentage": float((value_counts.iloc[0] / len(series)) * 100) if len(value_counts) > 0 else 0.0,
-                "cardinality": "low" if series.nunique() <= 10 else ("medium" if series.nunique() <= 50 else "high"),
+                "most_frequent_percentage": (
+                    float((value_counts.iloc[0] / len(series)) * 100)
+                    if len(value_counts) > 0
+                    else 0.0
+                ),
+                "cardinality": (
+                    "low"
+                    if series.nunique() <= 10
+                    else ("medium" if series.nunique() <= 50 else "high")
+                ),
             }
 
             stats_list.append(col_stats)
@@ -212,15 +226,17 @@ class DatasetDiagnostics:
             z_scores = np.abs(stats.zscore(series))
             outliers_zscore = (z_scores > 3).sum()
 
-            outlier_info.append({
-                "column": col,
-                "outliers_iqr": int(outliers_iqr),
-                "outliers_iqr_percentage": float((outliers_iqr / len(series)) * 100),
-                "outliers_zscore": int(outliers_zscore),
-                "outliers_zscore_percentage": float((outliers_zscore / len(series)) * 100),
-                "iqr_lower_bound": float(lower_bound),
-                "iqr_upper_bound": float(upper_bound),
-            })
+            outlier_info.append(
+                {
+                    "column": col,
+                    "outliers_iqr": int(outliers_iqr),
+                    "outliers_iqr_percentage": float((outliers_iqr / len(series)) * 100),
+                    "outliers_zscore": int(outliers_zscore),
+                    "outliers_zscore_percentage": float((outliers_zscore / len(series)) * 100),
+                    "iqr_lower_bound": float(lower_bound),
+                    "iqr_upper_bound": float(upper_bound),
+                }
+            )
 
         return {"features": outlier_info}
 
@@ -234,16 +250,18 @@ class DatasetDiagnostics:
         corr_matrix = self.data[numerical_cols].corr()
 
         # Find high correlations (excluding diagonal)
-        high_corr = []
+        high_corr: List[Dict[str, Any]] = []
         for i in range(len(corr_matrix.columns)):
             for j in range(i + 1, len(corr_matrix.columns)):
-                corr_value = corr_matrix.iloc[i, j]
+                corr_value = cast(float, corr_matrix.iloc[i, j])
                 if abs(corr_value) > 0.7:  # Threshold for high correlation
-                    high_corr.append({
-                        "feature_1": corr_matrix.columns[i],
-                        "feature_2": corr_matrix.columns[j],
-                        "correlation": float(corr_value),
-                    })
+                    high_corr.append(
+                        {
+                            "feature_1": corr_matrix.columns[i],
+                            "feature_2": corr_matrix.columns[j],
+                            "correlation": float(corr_value),
+                        }
+                    )
 
         # Sort by absolute correlation
         high_corr = sorted(high_corr, key=lambda x: abs(x["correlation"]), reverse=True)
@@ -255,7 +273,12 @@ class DatasetDiagnostics:
 
         # Correlation with target if specified
         if self.target_column and self.target_column in numerical_cols:
-            target_corr = corr_matrix[self.target_column].drop(self.target_column).abs().sort_values(ascending=False)
+            target_corr = (
+                corr_matrix[self.target_column]
+                .drop(self.target_column)
+                .abs()
+                .sort_values(ascending=False)
+            )
             result["target_correlations"] = [
                 {"feature": str(feat), "correlation": float(corr)}
                 for feat, corr in target_corr.head(10).items()
@@ -265,7 +288,7 @@ class DatasetDiagnostics:
 
     def _calculate_data_quality_score(self) -> Dict[str, Any]:
         """Calculate overall data quality score (0-100)."""
-        scores = {}
+        scores: Dict[str, Any] = {}
 
         # Completeness score (based on missing values)
         missing_pct = (self.data.isnull().sum().sum() / self.data.size) * 100
@@ -280,6 +303,7 @@ class DatasetDiagnostics:
         # Consistency score (based on data types and outliers)
         # Simple heuristic: check if numerical columns have reasonable outlier rates
         numerical_cols = self.data.select_dtypes(include=[np.number]).columns
+        consistency: Union[float, np.floating]
         if len(numerical_cols) > 0:
             outlier_rates = []
             for col in numerical_cols:
@@ -299,7 +323,7 @@ class DatasetDiagnostics:
         scores["consistency"] = float(consistency)
 
         # Overall score (weighted average)
-        overall = (completeness * 0.4 + uniqueness * 0.3 + consistency * 0.3)
+        overall = completeness * 0.4 + uniqueness * 0.3 + consistency * 0.3
         scores["overall"] = float(overall)
 
         # Rating
@@ -385,17 +409,23 @@ class DatasetDiagnostics:
     def _report_missing_values(self) -> str:
         """Generate missing values section."""
         missing = self.analysis_results["missing_values"]
-        sections = [f"""## Missing Values
+        sections = [
+            f"""## Missing Values
 
 - **Total Missing:** {missing['total_missing']:,}
 - **Overall Missing Percentage:** {missing['overall_missing_percentage']:.2f}%
 - **Columns with Missing Values:** {missing['columns_with_missing']}
-"""]
+"""
+        ]
 
         if missing["missing_by_column"]:
             sections.append("\n### Columns with Missing Values\n")
-            for col_info in sorted(missing["missing_by_column"], key=lambda x: x["missing_percentage"], reverse=True)[:10]:
-                sections.append(f"- **{col_info['column']}:** {col_info['missing_count']:,} ({col_info['missing_percentage']:.2f}%)")
+            for col_info in sorted(
+                missing["missing_by_column"], key=lambda x: x["missing_percentage"], reverse=True
+            )[:10]:
+                sections.append(
+                    f"- **{col_info['column']}:** {col_info['missing_count']:,} ({col_info['missing_percentage']:.2f}%)"
+                )
 
         return "\n".join(sections)
 
@@ -416,12 +446,18 @@ class DatasetDiagnostics:
 
         for feat in num_stats.get("features", [])[:10]:  # Top 10
             sections.append(f"### {feat['column']}\n")
-            sections.append(f"- **Mean:** {feat['mean']:.4f}, **Median:** {feat['median']:.4f}, **Std:** {feat['std']:.4f}")
+            sections.append(
+                f"- **Mean:** {feat['mean']:.4f}, **Median:** {feat['median']:.4f}, **Std:** {feat['std']:.4f}"
+            )
             sections.append(f"- **Range:** [{feat['min']:.4f}, {feat['max']:.4f}]")
-            sections.append(f"- **Skewness:** {feat['skewness']:.4f}, **Kurtosis:** {feat['kurtosis']:.4f}")
-            if feat.get('is_normal') is not None:
-                normality = "Yes" if feat['is_normal'] else "No"
-                sections.append(f"- **Normally Distributed:** {normality} (p={feat['normality_p_value']:.4f})")
+            sections.append(
+                f"- **Skewness:** {feat['skewness']:.4f}, **Kurtosis:** {feat['kurtosis']:.4f}"
+            )
+            if feat.get("is_normal") is not None:
+                normality = "Yes" if feat["is_normal"] else "No"
+                sections.append(
+                    f"- **Normally Distributed:** {normality} (p={feat['normality_p_value']:.4f})"
+                )
 
         return "\n".join(sections)
 
@@ -434,7 +470,9 @@ class DatasetDiagnostics:
             sections.append(f"### {feat['column']}\n")
             sections.append(f"- **Unique Values:** {feat['n_unique']}")
             sections.append(f"- **Cardinality:** {feat['cardinality']}")
-            sections.append(f"- **Most Frequent:** {feat['most_frequent']} ({feat['most_frequent_percentage']:.2f}%)")
+            sections.append(
+                f"- **Most Frequent:** {feat['most_frequent']} ({feat['most_frequent_percentage']:.2f}%)"
+            )
 
         return "\n".join(sections)
 
@@ -443,11 +481,17 @@ class DatasetDiagnostics:
         outliers = self.analysis_results["outliers"]
         sections = ["## Outlier Detection\n"]
 
-        for feat in sorted(outliers.get("features", []), key=lambda x: x["outliers_iqr_percentage"], reverse=True)[:10]:
+        for feat in sorted(
+            outliers.get("features", []), key=lambda x: x["outliers_iqr_percentage"], reverse=True
+        )[:10]:
             if feat["outliers_iqr"] > 0:
                 sections.append(f"### {feat['column']}\n")
-                sections.append(f"- **IQR Method:** {feat['outliers_iqr']:,} outliers ({feat['outliers_iqr_percentage']:.2f}%)")
-                sections.append(f"- **Z-Score Method:** {feat['outliers_zscore']:,} outliers ({feat['outliers_zscore_percentage']:.2f}%)")
+                sections.append(
+                    f"- **IQR Method:** {feat['outliers_iqr']:,} outliers ({feat['outliers_iqr_percentage']:.2f}%)"
+                )
+                sections.append(
+                    f"- **Z-Score Method:** {feat['outliers_zscore']:,} outliers ({feat['outliers_zscore_percentage']:.2f}%)"
+                )
 
         return "\n".join(sections)
 
@@ -459,7 +503,9 @@ class DatasetDiagnostics:
         if corr.get("high_correlations"):
             sections.append(f"**High Correlations Found:** {corr['n_high_correlations']}\n")
             for pair in corr["high_correlations"][:10]:
-                sections.append(f"- **{pair['feature_1']}** ↔ **{pair['feature_2']}:** {pair['correlation']:.4f}")
+                sections.append(
+                    f"- **{pair['feature_1']}** ↔ **{pair['feature_2']}:** {pair['correlation']:.4f}"
+                )
 
         if corr.get("target_correlations"):
             sections.append("\n### Correlation with Target\n")

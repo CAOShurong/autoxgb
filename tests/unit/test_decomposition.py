@@ -49,11 +49,7 @@ class TestTimeSeriesDecomposer:
 
     def test_initialization_custom(self):
         """Test custom initialization."""
-        decomposer = TimeSeriesDecomposer(
-            method="classical",
-            period=12,
-            model="multiplicative"
-        )
+        decomposer = TimeSeriesDecomposer(method="classical", period=12, model="multiplicative")
         assert decomposer.method == "classical"
         assert decomposer.period == 12
         assert decomposer.model == "multiplicative"
@@ -84,15 +80,10 @@ class TestTimeSeriesDecomposer:
         assert len(components["residual"]) == len(seasonal_series)
 
         # For additive: original = trend + seasonal + residual
-        reconstructed = (
-            components["trend"] + components["seasonal"] + components["residual"]
-        )
+        reconstructed = components["trend"] + components["seasonal"] + components["residual"]
         # Allow some numerical error
         np.testing.assert_allclose(
-            reconstructed.dropna().values,
-            seasonal_series.dropna().values,
-            rtol=0.01,
-            atol=0.1
+            reconstructed.dropna().values, seasonal_series.dropna().values, rtol=0.01, atol=0.1
         )
 
     def test_decompose_classical_additive(self, seasonal_series):
@@ -106,11 +97,7 @@ class TestTimeSeriesDecomposer:
 
     def test_decompose_classical_multiplicative(self, multiplicative_series):
         """Test classical decomposition with multiplicative model."""
-        decomposer = TimeSeriesDecomposer(
-            method="classical",
-            period=7,
-            model="multiplicative"
-        )
+        decomposer = TimeSeriesDecomposer(method="classical", period=7, model="multiplicative")
         components = decomposer.decompose(multiplicative_series)
 
         assert "trend" in components
@@ -118,19 +105,15 @@ class TestTimeSeriesDecomposer:
         assert "residual" in components
 
         # For multiplicative: original = trend * seasonal * residual
-        reconstructed = (
-            components["trend"] * components["seasonal"] * components["residual"]
-        )
+        reconstructed = components["trend"] * components["seasonal"] * components["residual"]
         # Check reconstruction (with NaN handling)
-        valid_idx = ~(
-            np.isnan(reconstructed.values) | np.isnan(multiplicative_series.values)
-        )
+        valid_idx = ~(np.isnan(reconstructed.values) | np.isnan(multiplicative_series.values))
         if valid_idx.sum() > 0:
             np.testing.assert_allclose(
                 reconstructed.values[valid_idx],
                 multiplicative_series.values[valid_idx],
                 rtol=0.1,
-                atol=0.1
+                atol=0.1,
             )
 
     def test_decompose_with_period_auto_detection(self, seasonal_series):
@@ -195,7 +178,7 @@ class TestTimeSeriesDecomposer:
                 reseasonalized.values[valid_idx],
                 seasonal_series.values[valid_idx],
                 rtol=0.1,
-                atol=1.0
+                atol=1.0,
             )
 
     def test_numpy_array_input(self):

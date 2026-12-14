@@ -260,7 +260,7 @@ class ModelRegistry:
         if not model1 or not model2:
             return {}
 
-        comparison = {
+        comparison: Dict[str, Any] = {
             "version1": version1,
             "version2": version2,
             "metrics_comparison": {},
@@ -280,7 +280,9 @@ class ModelRegistry:
                 "version1": val1,
                 "version2": val2,
                 "diff": val2 - val1 if (val1 and val2) else None,
-                "pct_change": ((val2 - val1) / val1 * 100) if (val1 and val2 and val1 != 0) else None,
+                "pct_change": (
+                    ((val2 - val1) / val1 * 100) if (val1 and val2 and val1 != 0) else None
+                ),
             }
 
         return comparison

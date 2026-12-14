@@ -2,7 +2,7 @@
 
 import pickle
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Union, cast
 
 import numpy as np
 import pandas as pd
@@ -28,10 +28,12 @@ def _fmt_time(value: Any) -> Any:
         return value.item()
     return value
 
+
 # Import temporal components
 try:
     from autoxgb.temporal.forecasting import TemporalForecaster
     from autoxgb.temporal.validation import WalkForwardValidator
+
     TEMPORAL_AVAILABLE = True
 except ImportError:
     TEMPORAL_AVAILABLE = False
@@ -110,11 +112,11 @@ class AutoXGBTrainer:
 
         # Temporal forecasting components (Stage 5)
         self.temporal_forecaster: Optional[Any] = None
-        self.is_temporal: bool = (task == "forecasting")
+        self.is_temporal: bool = task == "forecasting"
 
     def _detect_task(self, y: Union[pd.Series, np.ndarray]) -> str:
         """Auto-detect task type from target variable."""
-        y_vals = y.values if isinstance(y, pd.Series) else np.asarray(y)
+        y_vals = cast(np.ndarray, y.values) if isinstance(y, pd.Series) else np.asarray(y)
         if y_vals.dtype == object or y_vals.dtype == bool:
             return "classification"
         unique_vals = np.unique(y_vals)
@@ -129,7 +131,7 @@ class AutoXGBTrainer:
     def _score(self, task: str, metrics: Dict[str, float]) -> float:
         """Turn a metrics dict into a value to maximise."""
         name = self.optimisation_metric
-        value = metrics.get(name)
+        value = metrics.get(name) if name is not None else None
         if value is None or (isinstance(value, float) and np.isnan(value)):
             return float("-inf")
         return float(value) if name in self._MAXIMISE else -float(value)
@@ -143,7 +145,9 @@ class AutoXGBTrainer:
             return XGBClassifier(**params)
         return XGBRegressor(**params)
 
-    def _evaluate(self, task: str, model, X_enc: pd.DataFrame, y_enc: np.ndarray) -> Dict[str, float]:
+    def _evaluate(
+        self, task: str, model, X_enc: pd.DataFrame, y_enc: np.ndarray
+    ) -> Dict[str, float]:
         evaluator = ModelEvaluator(task=task)
         y_pred = model.predict(X_enc)
         if task == "classification":
@@ -201,7 +205,9 @@ class AutoXGBTrainer:
         if task == "auto":
             task = self._detect_task(y)
             self.task = task
-        self.optimisation_metric = self.metric or ("f1_score" if task == "classification" else "rmse")
+        self.optimisation_metric = self.metric or (
+            "f1_score" if task == "classification" else "rmse"
+        )
 
         # Encode class labels to 0..k-1 (XGBoost requirement); keep originals.
         n_classes = 0
@@ -225,7 +231,7 @@ class AutoXGBTrainer:
             t_sorted = pd.to_datetime(t, errors="coerce") if t.dtype == object else t
             if t_sorted.isna().any():
                 t_sorted = t
-            order = np.argsort(t_sorted.values, kind="stable")
+            order = np.argsort(t_sorted.values, kind="stable")  # type: ignore[arg-type]  # pandas-stubs: .values may be an ExtensionArray
             X = X.iloc[order].reset_index(drop=True)
             y_enc = y_enc.iloc[order].reset_index(drop=True)
             times = t_sorted.iloc[order].reset_index(drop=True)
@@ -237,7 +243,7 @@ class AutoXGBTrainer:
             if train_end <= 0:
                 raise ValueError("Not enough rows for the requested test_size and gap")
             X_train, y_train = X_feat.iloc[:train_end], y_enc.iloc[:train_end]
-            X_val, y_val = X_feat.iloc[n - n_test:], y_enc.iloc[n - n_test:]
+            X_val, y_val = X_feat.iloc[n - n_test :], y_enc.iloc[n - n_test :]
             folds = []
             if self.n_splits >= 2:
                 fold_test = (len(X_train) - self.gap * self.n_splits) // (self.n_splits + 1)
@@ -280,7 +286,9 @@ class AutoXGBTrainer:
         elif validation_data is None:
             if self.time_column is not None and self.time_column in X.columns:
                 X = X.drop(columns=[self.time_column])
-            stratify = y_enc if task == "classification" and y_enc.value_counts().min() >= 2 else None
+            stratify = (
+                y_enc if task == "classification" and y_enc.value_counts().min() >= 2 else None
+            )
             try:
                 X_train, X_val, y_train, y_val = train_test_split(
                     X, y_enc, test_size=test_size, random_state=self.random_seed, stratify=stratify
@@ -332,9 +340,9 @@ class AutoXGBTrainer:
             inner = self._inner_tuning_split(task, X_train, y_train)
             if inner is not None:
                 tune_data = inner
-                self.validation_info["description"] += (
-                    "; hyperparameters tuned on an inner 20% split of the training rows"
-                )
+                self.validation_info[
+                    "description"
+                ] += "; hyperparameters tuned on an inner 20% split of the training rows"
                 self.validation_info["tuning"] = "inner_split"
             else:
                 self.validation_info["description"] += (
@@ -368,21 +376,25 @@ class AutoXGBTrainer:
 
         callbacks = []
         if progress_callback is not None:
+
             def _cb(study, trial):
                 try:
                     best = study.best_value
                 except ValueError:
                     best = None
-                progress_callback({
-                    "trial": trial.number + 1,
-                    "n_trials": self.n_trials,
-                    "best_value": best,
-                    "metric": self.optimisation_metric,
-                })
+                progress_callback(
+                    {
+                        "trial": trial.number + 1,
+                        "n_trials": self.n_trials,
+                        "best_value": best,
+                        "metric": self.optimisation_metric,
+                    }
+                )
+
             callbacks.append(_cb)
 
         best = optimizer.optimize(objective, callbacks=callbacks)
-        fixed = {"random_state": self.random_seed, "verbosity": 0}
+        fixed: Dict[str, Any] = {"random_state": self.random_seed, "verbosity": 0}
         if task == "classification":
             fixed.update({"objective": "binary:logistic", "eval_metric": "logloss"})
         else:
@@ -457,6 +469,7 @@ class AutoXGBTrainer:
             predictions: Model predictions (original class labels for classification)
         """
         X_encoded = self._encode(X)
+        assert self.model is not None  # checked by _encode()
         predictions = self.model.predict(X_encoded)
         if self.task == "classification" and self.label_encoder is not None:
             predictions = self.label_encoder.inverse_transform(np.asarray(predictions).astype(int))
@@ -482,6 +495,7 @@ class AutoXGBTrainer:
         if self.task != "classification":
             raise ValueError("predict_proba only available for classification tasks")
         X_encoded = self._encode(X)
+        assert self.model is not None  # checked by _encode()
         return self.model.predict_proba(X_encoded)
 
     def fit_temporal(
@@ -542,7 +556,7 @@ class AutoXGBTrainer:
             horizon=horizon,
             frequency=frequency,
             use_exog=(exog_cols is not None and len(exog_cols) > 0),
-            n_estimators=self.kwargs.get('n_estimators', 100),
+            n_estimators=self.kwargs.get("n_estimators", 100),
             **temporal_kwargs,
         )
 

@@ -46,9 +46,9 @@ def train_model_task(
         Dictionary with metrics, model path, and feature importance
     """
     # Load data
-    if dataset_path.endswith('.csv'):
+    if dataset_path.endswith(".csv"):
         df = pd.read_csv(dataset_path)
-    elif dataset_path.endswith('.parquet'):
+    elif dataset_path.endswith(".parquet"):
         df = pd.read_parquet(dataset_path)
     else:
         raise ValueError(f"Unsupported file format: {dataset_path}")
@@ -59,26 +59,20 @@ def train_model_task(
 
     # Determine task if auto
     if task_type == "auto":
-        if y.dtype == 'object' or y.nunique() < 20:
+        if y.dtype == "object" or y.nunique() < 20:
             task_type = "classification"
         else:
             task_type = "regression"
 
     # Initialize trainer
-    trainer = AutoXGBTrainer(
-        task=task_type,
-        n_trials=n_trials,
-        test_size=test_size,
-        timestamp_column=timestamp_column if task_type == "forecasting" else None,
-        horizon=horizon if task_type == "forecasting" else None,
-        frequency=frequency if task_type == "forecasting" else None,
-    )
+    # A timestamp column, when given, switches on walk-forward validation.
+    trainer = AutoXGBTrainer(task=task_type, n_trials=n_trials, time_column=timestamp_column)
 
-    # Train model
-    trainer.fit(X, y)
+    # Train model (test_size is a fit() argument, not a constructor one)
+    trainer.fit(X, y, test_size=test_size)
 
     # Get metrics
-    metrics = trainer.get_metrics()
+    metrics = trainer.training_metrics
 
     # Save model
     output_path = Path(output_dir) / f"experiment_{experiment_id}"
@@ -86,8 +80,17 @@ def train_model_task(
     model_path = output_path / "model.pkl"
     trainer.save(str(model_path))
 
-    # Get feature importance
-    feature_importance = trainer.get_feature_importance(top_n=20)
+    # Top 20 features by XGBoost gain importance
+    feature_importance: list[dict[str, Any]] = []
+    if trainer.model is not None and trainer.feature_names:
+        ranked = sorted(
+            zip(trainer.feature_names, trainer.model.feature_importances_),
+            key=lambda x: x[1],
+            reverse=True,
+        )[:20]
+        feature_importance = [
+            {"feature": name, "importance": float(imp), "kind": "gain"} for name, imp in ranked
+        ]
 
     return {
         "experiment_id": experiment_id,
@@ -116,17 +119,17 @@ def analyze_dataset_task(
         Dictionary with suggestions
     """
     # Load data
-    if dataset_path.endswith('.csv'):
+    if dataset_path.endswith(".csv"):
         df = pd.read_csv(dataset_path)
-    elif dataset_path.endswith('.parquet'):
+    elif dataset_path.endswith(".parquet"):
         df = pd.read_parquet(dataset_path)
     else:
         raise ValueError(f"Unsupported file format: {dataset_path}")
 
     # Analyze
     engine = SuggestionsEngine()
-    analysis = engine.analyze_dataset(df)
-    suggestions = engine.generate_suggestions(analysis)
+    suggestions = engine.analyze(df)
+    analysis = {"n_rows": int(len(df)), "n_columns": int(df.shape[1])}
 
     return {
         "dataset_id": dataset_id,
@@ -159,9 +162,9 @@ def batch_predict_task(
     trainer = AutoXGBTrainer.load(model_path)
 
     # Load input data
-    if input_data_path.endswith('.csv'):
+    if input_data_path.endswith(".csv"):
         df = pd.read_csv(input_data_path)
-    elif input_data_path.endswith('.parquet'):
+    elif input_data_path.endswith(".parquet"):
         df = pd.read_parquet(input_data_path)
     else:
         raise ValueError(f"Unsupported file format: {input_data_path}")
@@ -170,11 +173,11 @@ def batch_predict_task(
     predictions = trainer.predict(df)
 
     # Save predictions
-    df['prediction'] = predictions
+    df["prediction"] = predictions
 
-    if output_data_path.endswith('.csv'):
+    if output_data_path.endswith(".csv"):
         df.to_csv(output_data_path, index=False)
-    elif output_data_path.endswith('.parquet'):
+    elif output_data_path.endswith(".parquet"):
         df.to_parquet(output_data_path, index=False)
     else:
         raise ValueError(f"Unsupported file format: {output_data_path}")
@@ -211,9 +214,9 @@ def tune_hyperparameters_task(
         Dictionary with best parameters and performance
     """
     # Load data
-    if dataset_path.endswith('.csv'):
+    if dataset_path.endswith(".csv"):
         df = pd.read_csv(dataset_path)
-    elif dataset_path.endswith('.parquet'):
+    elif dataset_path.endswith(".parquet"):
         df = pd.read_parquet(dataset_path)
     else:
         raise ValueError(f"Unsupported file format: {dataset_path}")
@@ -232,8 +235,8 @@ def tune_hyperparameters_task(
     trainer.fit(X, y)
 
     # Get results
-    metrics = trainer.get_metrics()
-    best_params = trainer.get_best_params()
+    metrics = trainer.training_metrics
+    best_params = trainer.best_params
 
     return {
         "experiment_id": experiment_id,

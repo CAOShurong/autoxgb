@@ -31,8 +31,12 @@ jobs:
           enable-cache: true
       - name: Install
         run: uv sync --all-extras
-      - name: Lint
-        run: uv run ruff check src tests
+      - name: Lint (ruff)
+        run: uv run ruff check src tests examples scripts
+      - name: Format (black)
+        run: uv run black --check src tests examples scripts
+      - name: Type-check (mypy)
+        run: uv run mypy src
       - name: Test
         run: uv run pytest -q
       - name: CLI smoke test

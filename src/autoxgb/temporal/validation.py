@@ -97,7 +97,7 @@ class WalkForwardValidator:
         model: Any,
         feature_cols: Optional[List[str]] = None,
         fit_params: Optional[Dict] = None,
-    ) -> Dict[str, any]:
+    ) -> Dict[str, Any]:
         """Perform walk-forward validation.
 
         Args:
@@ -117,7 +117,8 @@ class WalkForwardValidator:
         if feature_cols is None:
             # Exclude target and datetime columns
             feature_cols = [
-                col for col in data.columns
+                col
+                for col in data.columns
                 if col != target_col and not pd.api.types.is_datetime64_any_dtype(data[col])
             ]
 
@@ -129,7 +130,7 @@ class WalkForwardValidator:
         # Storage for results
         fold_metrics = []
         all_predictions = []
-        all_actuals = []
+        all_actuals: List[Any] = []
 
         metrics_calculator = TemporalMetrics()
 
@@ -212,7 +213,9 @@ class WalkForwardValidator:
         fold_metrics = results["fold_metrics"]
 
         if scoring not in fold_metrics.columns:
-            raise ValueError(f"Metric '{scoring}' not available. Available: {fold_metrics.columns.tolist()}")
+            raise ValueError(
+                f"Metric '{scoring}' not available. Available: {fold_metrics.columns.tolist()}"
+            )
 
         return fold_metrics[scoring].values
 
@@ -229,14 +232,16 @@ class WalkForwardValidator:
 
         split_info = []
         for fold_idx, (train_idx, test_idx) in enumerate(splits):
-            split_info.append({
-                "fold": fold_idx,
-                "train_start": train_idx[0],
-                "train_end": train_idx[-1],
-                "train_size": len(train_idx),
-                "test_start": test_idx[0],
-                "test_end": test_idx[-1],
-                "test_size": len(test_idx),
-            })
+            split_info.append(
+                {
+                    "fold": fold_idx,
+                    "train_start": train_idx[0],
+                    "train_end": train_idx[-1],
+                    "train_size": len(train_idx),
+                    "test_start": test_idx[0],
+                    "test_end": test_idx[-1],
+                    "test_size": len(test_idx),
+                }
+            )
 
         return pd.DataFrame(split_info)

@@ -90,7 +90,10 @@ class RetrainingWorkflow:
         if self.last_retraining_time is not None:
             hours_since_last = (current_time - self.last_retraining_time).total_seconds() / 3600
             if hours_since_last < self.min_retraining_interval_hours:
-                return False, f"Too soon since last retraining ({hours_since_last:.1f}h < {self.min_retraining_interval_hours}h)"
+                return (
+                    False,
+                    f"Too soon since last retraining ({hours_since_last:.1f}h < {self.min_retraining_interval_hours}h)",
+                )
 
         reasons = []
 

@@ -65,6 +65,7 @@ class NotificationService:
         self.notification_history: List[Dict[str, Any]] = []
 
         # Initialize narrative generator
+        self.narrative_generator: Optional[LLMNarrativeGenerator]
         if use_narrative:
             self.narrative_generator = LLMNarrativeGenerator()
         else:
@@ -141,9 +142,7 @@ class NotificationService:
         if timestamp is None:
             timestamp = datetime.now()
 
-        message = self._format_performance_message(
-            degraded_metrics, timestamp, additional_info
-        )
+        message = self._format_performance_message(degraded_metrics, timestamp, additional_info)
 
         return self._send_notification(
             subject="⚠️ Model Performance Degradation Detected",
@@ -238,7 +237,7 @@ class NotificationService:
         results = {}
 
         # Record notification
-        record = {
+        record: Dict[str, Any] = {
             "timestamp": datetime.now(),
             "subject": subject,
             "message": message,
@@ -339,9 +338,7 @@ class NotificationService:
         except Exception:
             return False
 
-    def _send_webhook(
-        self, subject: str, message: str, alert_type: str, severity: str
-    ) -> bool:
+    def _send_webhook(self, subject: str, message: str, alert_type: str, severity: str) -> bool:
         """Send webhook notification."""
         if "webhook" not in self.config:
             return False
@@ -368,9 +365,7 @@ class NotificationService:
         except Exception:
             return False
 
-    def _log_to_file(
-        self, subject: str, message: str, alert_type: str, severity: str
-    ) -> bool:
+    def _log_to_file(self, subject: str, message: str, alert_type: str, severity: str) -> bool:
         """Log notification to file."""
         if "file" not in self.config:
             self.config["file"] = {"log_dir": "./logs"}

@@ -23,9 +23,9 @@ from .tasks import (
 )
 
 __all__ = [
-    'client',
-    'train_model_task',
-    'analyze_dataset_task',
-    'batch_predict_task',
-    'tune_hyperparameters_task',
+    "client",
+    "train_model_task",
+    "analyze_dataset_task",
+    "batch_predict_task",
+    "tune_hyperparameters_task",
 ]

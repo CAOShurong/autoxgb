@@ -26,7 +26,9 @@ def test_clone_and_params():
 
 def test_classifier_in_pipeline_and_cv():
     X, y = _data()
-    pipe = make_pipeline(FunctionTransformer(lambda d: d.assign(ab=d.a * d.b)), AutoXGBClassifier(n_trials=2))
+    pipe = make_pipeline(
+        FunctionTransformer(lambda d: d.assign(ab=d.a * d.b)), AutoXGBClassifier(n_trials=2)
+    )
     scores = cross_val_score(pipe, X, y, cv=TimeSeriesSplit(n_splits=3), scoring="roc_auc")
     assert scores.shape == (3,)
     assert np.all((scores >= 0) & (scores <= 1))

@@ -1,5 +1,7 @@
 """Finance domain templates."""
 
+from typing import Any
+
 import numpy as np
 import pandas as pd
 
@@ -154,7 +156,7 @@ class FinanceTemplate(DomainTemplate):
     def _run_compliance_check(
         self,
         check_name: str,
-        model: any,
+        model: Any,
         data: pd.DataFrame,
     ) -> dict:
         """Run finance-specific compliance checks.
@@ -293,9 +295,7 @@ class FraudDetectionTemplate(DomainTemplate):
 
             # Deviation from average
             if "avg_transaction_amount" in df.columns:
-                df["amount_vs_avg"] = df["transaction_amount"] / (
-                    df["avg_transaction_amount"] + 1
-                )
+                df["amount_vs_avg"] = df["transaction_amount"] / (df["avg_transaction_amount"] + 1)
                 df["large_deviation"] = (df["amount_vs_avg"] > 3).astype(int)
 
         # Time-based features
@@ -309,9 +309,7 @@ class FraudDetectionTemplate(DomainTemplate):
                 df["hour_of_day"] = ts.dt.hour
                 df["day_of_week"] = ts.dt.dayofweek
                 df["is_weekend"] = (df["day_of_week"] >= 5).astype(int)
-                df["is_night"] = ((df["hour_of_day"] < 6) | (df["hour_of_day"] > 22)).astype(
-                    int
-                )
+                df["is_night"] = ((df["hour_of_day"] < 6) | (df["hour_of_day"] > 22)).astype(int)
 
         # Velocity features
         if "transaction_count_24h" in df.columns:
@@ -338,7 +336,7 @@ class FraudDetectionTemplate(DomainTemplate):
     def _run_compliance_check(
         self,
         check_name: str,
-        model: any,
+        model: Any,
         data: pd.DataFrame,
     ) -> dict:
         """Run fraud detection compliance checks.

@@ -100,3 +100,32 @@ def test_predict_rejects_empty_and_bad_input(client_with_model):
     r = client.post("/api/models/1/predict", json={"data": [{"unrelated": 1}]})
     assert r.status_code == 422
     assert "Prediction failed" in r.json()["detail"]
+
+
+def test_worker_tasks_run_end_to_end(tmp_path):
+    """The FastWorker task bodies call only APIs that exist."""
+    from autoxgb.workers import tasks
+
+    rng = np.random.default_rng(1)
+    df = pd.DataFrame({"x": rng.normal(size=120), "c": rng.choice(["a", "b"], 120)})
+    df["target"] = (df["x"] > 0).astype(int)
+    csv = tmp_path / "d.csv"
+    df.to_csv(csv, index=False)
+
+    def body(fn):
+        return getattr(fn, "__wrapped__", None) or getattr(fn, "func", None) or fn
+
+    out = body(tasks.train_model_task)(
+        experiment_id=1,
+        dataset_path=str(csv),
+        target_column="target",
+        task_type="classification",
+        n_trials=1,
+        output_dir=str(tmp_path),
+    )
+    assert out["status"] == "completed"
+    assert out["feature_importance"] and out["feature_importance"][0]["kind"] == "gain"
+
+    res = body(tasks.analyze_dataset_task)(dataset_id=1, dataset_path=str(csv))
+    assert res["analysis"]["n_rows"] == 120
+    assert all({"id", "title", "priority"} <= set(s) for s in res["suggestions"])

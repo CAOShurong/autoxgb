@@ -35,7 +35,7 @@ class S3Storage(StorageBackend):
             raise ValueError("S3 storage requires 'bucket' in config")
 
         # Create S3 client
-        client_kwargs = {"region_name": config.region or "us-east-1"}
+        client_kwargs: Dict[str, Optional[str]] = {"region_name": config.region or "us-east-1"}
 
         if config.endpoint_url:
             client_kwargs["endpoint_url"] = config.endpoint_url
@@ -52,7 +52,9 @@ class S3Storage(StorageBackend):
         """Get full S3 key with prefix."""
         return f"{self.prefix}{key}"
 
-    def save(self, key: str, data: Union[bytes, str, Dict], content_type: str = "application/json") -> str:
+    def save(
+        self, key: str, data: Union[bytes, str, Dict], content_type: str = "application/json"
+    ) -> str:
         """Save data to S3."""
         import json
 
@@ -139,7 +141,7 @@ class S3Storage(StorageBackend):
 
                 # Remove our prefix to get relative key
                 if self.prefix and key.startswith(self.prefix):
-                    key = key[len(self.prefix):]
+                    key = key[len(self.prefix) :]
 
                 if suffix and not key.endswith(suffix):
                     continue

@@ -124,9 +124,11 @@ class Workspace:
             "duplicate_rows": int(diag["basic_info"]["duplicates"]),
             "columns": columns,
             "quality_score": diag["data_quality_score"],
-            "high_correlations": diag["correlations"].get("high_correlations", [])[:10]
-            if isinstance(diag.get("correlations"), dict)
-            else [],
+            "high_correlations": (
+                diag["correlations"].get("high_correlations", [])[:10]
+                if isinstance(diag.get("correlations"), dict)
+                else []
+            ),
             "likely_time_columns": [
                 c for c in df.columns if c != target and _looks_like_time(df[c], c)
             ],
@@ -218,7 +220,9 @@ class Workspace:
             "n_rows": int(len(df)),
             "n_features": len(trainer.feature_names or []),
             "input_columns": [c for c in df.columns if c != target],
-            "classes": [_jsonable(c) for c in trainer.classes_] if trainer.classes_ is not None else None,
+            "classes": (
+                [_jsonable(c) for c in trainer.classes_] if trainer.classes_ is not None else None
+            ),
             "n_trials": n_trials,
             "optimisation_metric": trainer.optimisation_metric,
             "validation": trainer.validation_summary(),
@@ -304,6 +308,7 @@ class Workspace:
         }
         if trainer.task == "classification":
             proba = trainer.predict_proba(X)[:max_rows]
+            assert trainer.classes_ is not None  # set for classification by fit()
             out["classes"] = _jsonable(list(trainer.classes_))
             out["probabilities"] = _jsonable(np.round(proba, 6))
         return out
@@ -329,6 +334,7 @@ class Workspace:
         trainer = self.load_trainer(model_id)
         df = self.load_data(data_path)
         X = self._features_for(meta, df)
+        assert trainer.preprocessor is not None  # set by fit(), restored by load()
         X_enc = trainer.preprocessor.transform(X)
 
         from autoxgb.explainability.shap_analyzer import SHAPAnalyzer
@@ -341,7 +347,7 @@ class Workspace:
             "model_id": model_id,
             "source": f"mean |SHAP| over {len(sample)} rows of {Path(data_path).name}",
             "top_features": [
-                {"feature": r.feature, "mean_abs_shap": float(r.importance)}
+                {"feature": r.feature, "mean_abs_shap": float(r.importance)}  # type: ignore[arg-type]  # pandas-stubs: itertuples fields are Scalar
                 for r in imp.itertuples()
             ],
         }
@@ -353,7 +359,7 @@ class Workspace:
             order = np.argsort(-np.abs(vals))[:top_k]
             out["row"] = {
                 "row_index": row_index,
-                "base_value": float(np.ravel(analyzer.base_values)[0]),
+                "base_value": float(np.ravel(analyzer.base_values)[0]),  # type: ignore[arg-type]  # set by explain() above
                 "contributions": [
                     {
                         "feature": row.columns[i],
@@ -372,6 +378,7 @@ class Workspace:
             from autoxgb.explainability.shap_analyzer import SHAPAnalyzer
 
             X_eval = trainer.holdout_features_ if trainer.holdout_features_ is not None else X
+            assert trainer.preprocessor is not None  # set by fit()
             X_enc = trainer.preprocessor.transform(X_eval)
             if len(X_enc) > 500:
                 X_enc = X_enc.sample(n=500, random_state=0)
@@ -379,7 +386,7 @@ class Workspace:
             analyzer.explain(X_enc)
             imp = analyzer.get_feature_importance().head(top_k)
             return [
-                {"feature": r.feature, "mean_abs_shap": round(float(r.importance), 6)}
+                {"feature": r.feature, "mean_abs_shap": round(float(r.importance), 6)}  # type: ignore[arg-type]  # pandas-stubs: itertuples fields are Scalar
                 for r in imp.itertuples()
             ]
         except Exception as exc:  # SHAP is best-effort; never fail a training run on it
@@ -411,7 +418,9 @@ class Workspace:
             validation_strategy=val.get("description", val.get("strategy", "holdout")),
             test_size=val.get("test_size", 0.2),
         )
-        card.add_performance_metrics(meta.get("metrics") or {}, dataset=val.get("holdout_label", "holdout"))
+        card.add_performance_metrics(
+            meta.get("metrics") or {}, dataset=val.get("holdout_label", "holdout")
+        )
         wf = meta.get("walk_forward")
         if wf:
             card.add_performance_metrics(
@@ -430,7 +439,9 @@ class Workspace:
         if meta.get("template"):
             steps.insert(0, f"Domain feature engineering: template `{meta['template']}`")
         if meta.get("time_column"):
-            steps.append(f"Rows ordered by `{meta['time_column']}`; time column excluded from features")
+            steps.append(
+                f"Rows ordered by `{meta['time_column']}`; time column excluded from features"
+            )
         card.add_preprocessing_steps(steps)
         card.add_hyperparameters(meta.get("best_params") or {})
         card.add_intended_use(
@@ -505,7 +516,19 @@ def _looks_like_time(series: pd.Series, name: str) -> bool:
     import re
 
     tokens = set(re.split(r"[^a-z0-9]+|_", name.lower()))
-    if not tokens & {"date", "time", "timestamp", "datetime", "period", "month", "year", "week", "day", "dt", "ts"}:
+    if not tokens & {
+        "date",
+        "time",
+        "timestamp",
+        "datetime",
+        "period",
+        "month",
+        "year",
+        "week",
+        "day",
+        "dt",
+        "ts",
+    }:
         return False
     if pd.api.types.is_numeric_dtype(series):
         # Integer years, yyyymmdd stamps or epoch seconds; not small codes like -1/+1.

@@ -8,6 +8,7 @@ import pandas as pd
 
 try:
     import shap
+
     SHAP_AVAILABLE = True
 except ImportError:
     SHAP_AVAILABLE = False
@@ -34,9 +35,7 @@ class SHAPAnalyzer:
             background_data: Background dataset for SHAP calculation
         """
         if not SHAP_AVAILABLE:
-            raise ImportError(
-                "SHAP is not installed. Install it with: pip install shap"
-            )
+            raise ImportError("SHAP is not installed. Install it with: pip install shap")
 
         self.model = model
         self.background_data = background_data
@@ -119,18 +118,17 @@ class SHAPAnalyzer:
         importance = np.abs(self.shap_values).mean(axis=0)
 
         # Create DataFrame
-        importance_df = pd.DataFrame({
-            'feature': self.feature_names,
-            'importance': importance
-        })
+        importance_df = pd.DataFrame({"feature": self.feature_names, "importance": importance})
 
         # Sort by importance
-        importance_df = importance_df.sort_values('importance', ascending=False)
+        importance_df = importance_df.sort_values("importance", ascending=False)
         importance_df = importance_df.reset_index(drop=True)
 
         return importance_df
 
-    def plot_summary(self, save_path: Optional[Union[str, Path]] = None, max_display: int = 20) -> None:
+    def plot_summary(
+        self, save_path: Optional[Union[str, Path]] = None, max_display: int = 20
+    ) -> None:
         """
         Create SHAP summary plot.
 
@@ -144,15 +142,10 @@ class SHAPAnalyzer:
         import matplotlib.pyplot as plt
 
         # Create summary plot
-        shap.summary_plot(
-            self.shap_values,
-            self.data,
-            max_display=max_display,
-            show=False
-        )
+        shap.summary_plot(self.shap_values, self.data, max_display=max_display, show=False)
 
         if save_path:
-            plt.savefig(save_path, bbox_inches='tight', dpi=150)
+            plt.savefig(save_path, bbox_inches="tight", dpi=150)
             plt.close()
         else:
             plt.show()
@@ -177,14 +170,14 @@ class SHAPAnalyzer:
             values=self.shap_values[instance_idx],
             base_values=self.base_values[instance_idx] if self.base_values is not None else 0,
             data=self.data.iloc[instance_idx].values if self.data is not None else None,
-            feature_names=self.feature_names
+            feature_names=self.feature_names,
         )
 
         # Create waterfall plot
         shap.waterfall_plot(exp, show=False)
 
         if save_path:
-            plt.savefig(save_path, bbox_inches='tight', dpi=150)
+            plt.savefig(save_path, bbox_inches="tight", dpi=150)
             plt.close()
         else:
             plt.show()
@@ -203,15 +196,11 @@ class SHAPAnalyzer:
         import matplotlib.pyplot as plt
 
         shap.summary_plot(
-            self.shap_values,
-            self.data,
-            plot_type="bar",
-            max_display=max_display,
-            show=False
+            self.shap_values, self.data, plot_type="bar", max_display=max_display, show=False
         )
 
         if save_path:
-            plt.savefig(save_path, bbox_inches='tight', dpi=150)
+            plt.savefig(save_path, bbox_inches="tight", dpi=150)
             plt.close()
         else:
             plt.show()
@@ -237,28 +226,28 @@ class SHAPAnalyzer:
         # Generate summary plot
         summary_path = output_dir / "shap_summary.png"
         self.plot_summary(save_path=summary_path)
-        file_paths['summary'] = summary_path
+        file_paths["summary"] = summary_path
 
         # Generate bar plot
         bar_path = output_dir / "shap_importance.png"
         self.plot_bar(save_path=bar_path)
-        file_paths['importance'] = bar_path
+        file_paths["importance"] = bar_path
 
         # Generate waterfall for first few instances
         for i in range(min(3, len(self.shap_values))):
             waterfall_path = output_dir / f"shap_waterfall_{i}.png"
             self.plot_waterfall(instance_idx=i, save_path=waterfall_path)
-            file_paths[f'waterfall_{i}'] = waterfall_path
+            file_paths[f"waterfall_{i}"] = waterfall_path
 
         # Generate feature importance CSV
         importance_df = self.get_feature_importance()
         importance_csv = output_dir / "feature_importance.csv"
         importance_df.to_csv(importance_csv, index=False)
-        file_paths['importance_csv'] = importance_csv
+        file_paths["importance_csv"] = importance_csv
 
         # Generate text report
         report_path = output_dir / "shap_report.txt"
-        with open(report_path, 'w') as f:
+        with open(report_path, "w") as f:
             f.write("=" * 60 + "\n")
             f.write("SHAP Analysis Report\n")
             f.write("=" * 60 + "\n\n")
@@ -266,13 +255,13 @@ class SHAPAnalyzer:
             f.write("Top 10 Most Important Features:\n")
             f.write("-" * 60 + "\n")
             for idx, row in importance_df.head(10).iterrows():
-                f.write(f"{idx+1}. {row['feature']}: {row['importance']:.6f}\n")
+                f.write(f"{idx+1}. {row['feature']}: {row['importance']:.6f}\n")  # type: ignore[operator]  # pandas-stubs: index label is Hashable (RangeIndex here)
 
             f.write("\n" + "=" * 60 + "\n")
             f.write(f"Total features analyzed: {len(importance_df)}\n")
             f.write(f"Number of samples: {len(self.shap_values)}\n")
             f.write("=" * 60 + "\n")
 
-        file_paths['report'] = report_path
+        file_paths["report"] = report_path
 
         return file_paths

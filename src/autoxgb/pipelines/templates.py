@@ -2,7 +2,7 @@
 Pre-built pipeline templates for common ML workflows.
 """
 
-from typing import Dict
+from typing import Callable, Dict
 from .models import Pipeline, PipelineStep, StepType
 
 
@@ -40,94 +40,110 @@ class PipelineTemplates:
         )
 
         # Load data
-        pipeline.add_step(PipelineStep(
-            id="load",
-            name="Load Data",
-            step_type=StepType.LOAD_DATA,
-            description="Load dataset from CSV or Parquet file",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="load",
+                name="Load Data",
+                step_type=StepType.LOAD_DATA,
+                description="Load dataset from CSV or Parquet file",
+            )
+        )
 
         # Preprocess
-        pipeline.add_step(PipelineStep(
-            id="preprocess",
-            name="Preprocess Data",
-            step_type=StepType.PREPROCESS,
-            config={
-                "handle_missing": True,
-                "missing_strategy": "mean",
-                "remove_duplicates": True,
-            },
-            depends_on=["load"],
-            description="Handle missing values and remove duplicates",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="preprocess",
+                name="Preprocess Data",
+                step_type=StepType.PREPROCESS,
+                config={
+                    "handle_missing": True,
+                    "missing_strategy": "mean",
+                    "remove_duplicates": True,
+                },
+                depends_on=["load"],
+                description="Handle missing values and remove duplicates",
+            )
+        )
 
         # Feature engineering
-        pipeline.add_step(PipelineStep(
-            id="features",
-            name="Feature Engineering",
-            step_type=StepType.FEATURE_ENGINEERING,
-            config={
-                "encode_categorical": True,
-                "target_column": target_column,
-            },
-            depends_on=["preprocess"],
-            description="Encode categorical variables",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="features",
+                name="Feature Engineering",
+                step_type=StepType.FEATURE_ENGINEERING,
+                config={
+                    "encode_categorical": True,
+                    "target_column": target_column,
+                },
+                depends_on=["preprocess"],
+                description="Encode categorical variables",
+            )
+        )
 
         # Split
-        pipeline.add_step(PipelineStep(
-            id="split",
-            name="Split Data",
-            step_type=StepType.SPLIT_DATA,
-            config={
-                "target_column": target_column,
-                "test_size": test_size,
-                "random_state": 42,
-            },
-            depends_on=["features"],
-            description="Split into train and test sets",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="split",
+                name="Split Data",
+                step_type=StepType.SPLIT_DATA,
+                config={
+                    "target_column": target_column,
+                    "test_size": test_size,
+                    "random_state": 42,
+                },
+                depends_on=["features"],
+                description="Split into train and test sets",
+            )
+        )
 
         # Train
-        pipeline.add_step(PipelineStep(
-            id="train",
-            name="Train Model",
-            step_type=StepType.TRAIN_MODEL,
-            config={
-                "task": "classification",
-                "n_trials": n_trials,
-            },
-            depends_on=["split"],
-            description="Train XGBoost classifier with hyperparameter optimization",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="train",
+                name="Train Model",
+                step_type=StepType.TRAIN_MODEL,
+                config={
+                    "task": "classification",
+                    "n_trials": n_trials,
+                },
+                depends_on=["split"],
+                description="Train XGBoost classifier with hyperparameter optimization",
+            )
+        )
 
         # Evaluate
-        pipeline.add_step(PipelineStep(
-            id="evaluate",
-            name="Evaluate Model",
-            step_type=StepType.EVALUATE,
-            depends_on=["train"],
-            description="Calculate accuracy, F1 score, and other metrics",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="evaluate",
+                name="Evaluate Model",
+                step_type=StepType.EVALUATE,
+                depends_on=["train"],
+                description="Calculate accuracy, F1 score, and other metrics",
+            )
+        )
 
         # Explain
-        pipeline.add_step(PipelineStep(
-            id="explain",
-            name="Explain Model",
-            step_type=StepType.EXPLAIN,
-            depends_on=["train"],
-            optional=True,
-            description="Generate feature importance rankings",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="explain",
+                name="Explain Model",
+                step_type=StepType.EXPLAIN,
+                depends_on=["train"],
+                optional=True,
+                description="Generate feature importance rankings",
+            )
+        )
 
         # Save
-        pipeline.add_step(PipelineStep(
-            id="save",
-            name="Save Model",
-            step_type=StepType.SAVE_MODEL,
-            depends_on=["evaluate"],
-            description="Save trained model to disk",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="save",
+                name="Save Model",
+                step_type=StepType.SAVE_MODEL,
+                depends_on=["evaluate"],
+                description="Save trained model to disk",
+            )
+        )
 
         return pipeline
 
@@ -154,95 +170,111 @@ class PipelineTemplates:
         )
 
         # Load data
-        pipeline.add_step(PipelineStep(
-            id="load",
-            name="Load Data",
-            step_type=StepType.LOAD_DATA,
-            description="Load dataset from CSV or Parquet file",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="load",
+                name="Load Data",
+                step_type=StepType.LOAD_DATA,
+                description="Load dataset from CSV or Parquet file",
+            )
+        )
 
         # Preprocess
-        pipeline.add_step(PipelineStep(
-            id="preprocess",
-            name="Preprocess Data",
-            step_type=StepType.PREPROCESS,
-            config={
-                "handle_missing": True,
-                "missing_strategy": "median",
-                "remove_duplicates": True,
-            },
-            depends_on=["load"],
-            description="Handle missing values and remove duplicates",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="preprocess",
+                name="Preprocess Data",
+                step_type=StepType.PREPROCESS,
+                config={
+                    "handle_missing": True,
+                    "missing_strategy": "median",
+                    "remove_duplicates": True,
+                },
+                depends_on=["load"],
+                description="Handle missing values and remove duplicates",
+            )
+        )
 
         # Feature engineering
-        pipeline.add_step(PipelineStep(
-            id="features",
-            name="Feature Engineering",
-            step_type=StepType.FEATURE_ENGINEERING,
-            config={
-                "encode_categorical": True,
-                "scale_features": True,
-                "target_column": target_column,
-            },
-            depends_on=["preprocess"],
-            description="Encode categoricals and scale features",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="features",
+                name="Feature Engineering",
+                step_type=StepType.FEATURE_ENGINEERING,
+                config={
+                    "encode_categorical": True,
+                    "scale_features": True,
+                    "target_column": target_column,
+                },
+                depends_on=["preprocess"],
+                description="Encode categoricals and scale features",
+            )
+        )
 
         # Split
-        pipeline.add_step(PipelineStep(
-            id="split",
-            name="Split Data",
-            step_type=StepType.SPLIT_DATA,
-            config={
-                "target_column": target_column,
-                "test_size": test_size,
-                "random_state": 42,
-            },
-            depends_on=["features"],
-            description="Split into train and test sets",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="split",
+                name="Split Data",
+                step_type=StepType.SPLIT_DATA,
+                config={
+                    "target_column": target_column,
+                    "test_size": test_size,
+                    "random_state": 42,
+                },
+                depends_on=["features"],
+                description="Split into train and test sets",
+            )
+        )
 
         # Train
-        pipeline.add_step(PipelineStep(
-            id="train",
-            name="Train Model",
-            step_type=StepType.TRAIN_MODEL,
-            config={
-                "task": "regression",
-                "n_trials": n_trials,
-            },
-            depends_on=["split"],
-            description="Train XGBoost regressor with hyperparameter optimization",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="train",
+                name="Train Model",
+                step_type=StepType.TRAIN_MODEL,
+                config={
+                    "task": "regression",
+                    "n_trials": n_trials,
+                },
+                depends_on=["split"],
+                description="Train XGBoost regressor with hyperparameter optimization",
+            )
+        )
 
         # Evaluate
-        pipeline.add_step(PipelineStep(
-            id="evaluate",
-            name="Evaluate Model",
-            step_type=StepType.EVALUATE,
-            depends_on=["train"],
-            description="Calculate MSE, RMSE, and R2 score",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="evaluate",
+                name="Evaluate Model",
+                step_type=StepType.EVALUATE,
+                depends_on=["train"],
+                description="Calculate MSE, RMSE, and R2 score",
+            )
+        )
 
         # Explain
-        pipeline.add_step(PipelineStep(
-            id="explain",
-            name="Explain Model",
-            step_type=StepType.EXPLAIN,
-            depends_on=["train"],
-            optional=True,
-            description="Generate feature importance rankings",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="explain",
+                name="Explain Model",
+                step_type=StepType.EXPLAIN,
+                depends_on=["train"],
+                optional=True,
+                description="Generate feature importance rankings",
+            )
+        )
 
         # Save
-        pipeline.add_step(PipelineStep(
-            id="save",
-            name="Save Model",
-            step_type=StepType.SAVE_MODEL,
-            depends_on=["evaluate"],
-            description="Save trained model to disk",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="save",
+                name="Save Model",
+                step_type=StepType.SAVE_MODEL,
+                depends_on=["evaluate"],
+                description="Save trained model to disk",
+            )
+        )
 
         return pipeline
 
@@ -275,84 +307,98 @@ class PipelineTemplates:
         )
 
         # Load data
-        pipeline.add_step(PipelineStep(
-            id="load",
-            name="Load Data",
-            step_type=StepType.LOAD_DATA,
-            description="Load time-series dataset",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="load",
+                name="Load Data",
+                step_type=StepType.LOAD_DATA,
+                description="Load time-series dataset",
+            )
+        )
 
         # Preprocess
-        pipeline.add_step(PipelineStep(
-            id="preprocess",
-            name="Preprocess Data",
-            step_type=StepType.PREPROCESS,
-            config={
-                "handle_missing": True,
-                "missing_strategy": "median",
-            },
-            depends_on=["load"],
-            description="Handle missing values",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="preprocess",
+                name="Preprocess Data",
+                step_type=StepType.PREPROCESS,
+                config={
+                    "handle_missing": True,
+                    "missing_strategy": "median",
+                },
+                depends_on=["load"],
+                description="Handle missing values",
+            )
+        )
 
         # Feature engineering with datetime features
-        pipeline.add_step(PipelineStep(
-            id="features",
-            name="Temporal Feature Engineering",
-            step_type=StepType.FEATURE_ENGINEERING,
-            config={
-                "encode_categorical": True,
-                "datetime_columns": [timestamp_column],
-                "target_column": target_column,
-            },
-            depends_on=["preprocess"],
-            description="Create temporal features (year, month, day, dayofweek)",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="features",
+                name="Temporal Feature Engineering",
+                step_type=StepType.FEATURE_ENGINEERING,
+                config={
+                    "encode_categorical": True,
+                    "datetime_columns": [timestamp_column],
+                    "target_column": target_column,
+                },
+                depends_on=["preprocess"],
+                description="Create temporal features (year, month, day, dayofweek)",
+            )
+        )
 
         # Time-based split
-        pipeline.add_step(PipelineStep(
-            id="split",
-            name="Time-Based Split",
-            step_type=StepType.SPLIT_DATA,
-            config={
-                "target_column": target_column,
-                "timestamp_column": timestamp_column,
-                "test_size": test_size,
-            },
-            depends_on=["features"],
-            description="Split data chronologically",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="split",
+                name="Time-Based Split",
+                step_type=StepType.SPLIT_DATA,
+                config={
+                    "target_column": target_column,
+                    "timestamp_column": timestamp_column,
+                    "test_size": test_size,
+                },
+                depends_on=["features"],
+                description="Split data chronologically",
+            )
+        )
 
         # Train
-        pipeline.add_step(PipelineStep(
-            id="train",
-            name="Train Forecaster",
-            step_type=StepType.TRAIN_MODEL,
-            config={
-                "task": "regression",
-                "n_trials": n_trials,
-            },
-            depends_on=["split"],
-            description="Train XGBoost forecaster",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="train",
+                name="Train Forecaster",
+                step_type=StepType.TRAIN_MODEL,
+                config={
+                    "task": "regression",
+                    "n_trials": n_trials,
+                },
+                depends_on=["split"],
+                description="Train XGBoost forecaster",
+            )
+        )
 
         # Evaluate
-        pipeline.add_step(PipelineStep(
-            id="evaluate",
-            name="Evaluate Forecast",
-            step_type=StepType.EVALUATE,
-            depends_on=["train"],
-            description="Calculate forecast accuracy metrics",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="evaluate",
+                name="Evaluate Forecast",
+                step_type=StepType.EVALUATE,
+                depends_on=["train"],
+                description="Calculate forecast accuracy metrics",
+            )
+        )
 
         # Save
-        pipeline.add_step(PipelineStep(
-            id="save",
-            name="Save Model",
-            step_type=StepType.SAVE_MODEL,
-            depends_on=["evaluate"],
-            description="Save trained forecaster",
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="save",
+                name="Save Model",
+                step_type=StepType.SAVE_MODEL,
+                depends_on=["evaluate"],
+                description="Save trained forecaster",
+            )
+        )
 
         return pipeline
 
@@ -379,43 +425,51 @@ class PipelineTemplates:
         )
 
         # Load
-        pipeline.add_step(PipelineStep(
-            id="load",
-            name="Load Data",
-            step_type=StepType.LOAD_DATA,
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="load",
+                name="Load Data",
+                step_type=StepType.LOAD_DATA,
+            )
+        )
 
         # Split
-        pipeline.add_step(PipelineStep(
-            id="split",
-            name="Split Data",
-            step_type=StepType.SPLIT_DATA,
-            config={
-                "target_column": target_column,
-                "test_size": 0.2,
-            },
-            depends_on=["load"],
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="split",
+                name="Split Data",
+                step_type=StepType.SPLIT_DATA,
+                config={
+                    "target_column": target_column,
+                    "test_size": 0.2,
+                },
+                depends_on=["load"],
+            )
+        )
 
         # Train
-        pipeline.add_step(PipelineStep(
-            id="train",
-            name="Train Model",
-            step_type=StepType.TRAIN_MODEL,
-            config={
-                "task": task,
-                "n_trials": n_trials,
-            },
-            depends_on=["split"],
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="train",
+                name="Train Model",
+                step_type=StepType.TRAIN_MODEL,
+                config={
+                    "task": task,
+                    "n_trials": n_trials,
+                },
+                depends_on=["split"],
+            )
+        )
 
         # Evaluate
-        pipeline.add_step(PipelineStep(
-            id="evaluate",
-            name="Evaluate",
-            step_type=StepType.EVALUATE,
-            depends_on=["train"],
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="evaluate",
+                name="Evaluate",
+                step_type=StepType.EVALUATE,
+                depends_on=["train"],
+            )
+        )
 
         return pipeline
 
@@ -433,34 +487,40 @@ class PipelineTemplates:
         )
 
         # Load
-        pipeline.add_step(PipelineStep(
-            id="load",
-            name="Load Data",
-            step_type=StepType.LOAD_DATA,
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="load",
+                name="Load Data",
+                step_type=StepType.LOAD_DATA,
+            )
+        )
 
         # Preprocess
-        pipeline.add_step(PipelineStep(
-            id="preprocess",
-            name="Preprocess",
-            step_type=StepType.PREPROCESS,
-            config={
-                "handle_missing": True,
-                "remove_duplicates": True,
-            },
-            depends_on=["load"],
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="preprocess",
+                name="Preprocess",
+                step_type=StepType.PREPROCESS,
+                config={
+                    "handle_missing": True,
+                    "remove_duplicates": True,
+                },
+                depends_on=["load"],
+            )
+        )
 
         # Feature engineering
-        pipeline.add_step(PipelineStep(
-            id="features",
-            name="Feature Engineering",
-            step_type=StepType.FEATURE_ENGINEERING,
-            config={
-                "encode_categorical": True,
-            },
-            depends_on=["preprocess"],
-        ))
+        pipeline.add_step(
+            PipelineStep(
+                id="features",
+                name="Feature Engineering",
+                step_type=StepType.FEATURE_ENGINEERING,
+                config={
+                    "encode_categorical": True,
+                },
+                depends_on=["preprocess"],
+            )
+        )
 
         return pipeline
 
@@ -482,7 +542,7 @@ class PipelineTemplates:
         **kwargs,
     ) -> Pipeline:
         """Get a template by name."""
-        templates = {
+        templates: Dict[str, Callable[..., Pipeline]] = {
             "classification": cls.classification,
             "regression": cls.regression,
             "forecasting": cls.forecasting,
@@ -492,8 +552,7 @@ class PipelineTemplates:
 
         if template_name not in templates:
             raise ValueError(
-                f"Unknown template: {template_name}. "
-                f"Available: {list(templates.keys())}"
+                f"Unknown template: {template_name}. " f"Available: {list(templates.keys())}"
             )
 
         return templates[template_name](**kwargs)

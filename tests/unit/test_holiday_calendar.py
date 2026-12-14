@@ -19,11 +19,7 @@ class TestHolidayCalendar:
 
     def test_initialization_custom(self):
         """Test custom initialization."""
-        calendar = HolidayCalendar(
-            country="UK",
-            years=[2023, 2024],
-            include_custom=False
-        )
+        calendar = HolidayCalendar(country="UK", years=[2023, 2024], include_custom=False)
         assert calendar.country == "UK"
         assert calendar.years == [2023, 2024]
         assert calendar.include_custom is False
@@ -66,8 +62,7 @@ class TestHolidayCalendar:
         """Test adding custom event with datetime objects."""
         calendar = HolidayCalendar()
         calendar.add_custom_event(
-            "Company Anniversary",
-            [datetime(2024, 6, 15), datetime(2023, 6, 15)]
+            "Company Anniversary", [datetime(2024, 6, 15), datetime(2023, 6, 15)]
         )
 
         assert calendar.is_custom_event("2024-06-15")
@@ -188,10 +183,7 @@ class TestHolidayCalendar:
         """Test get_holidays_in_range with datetime input."""
         calendar = HolidayCalendar(country="US", years=[2024])
 
-        holidays = calendar.get_holidays_in_range(
-            datetime(2024, 1, 1),
-            datetime(2024, 12, 31)
-        )
+        holidays = calendar.get_holidays_in_range(datetime(2024, 1, 1), datetime(2024, 12, 31))
 
         assert len(holidays) > 0
 
