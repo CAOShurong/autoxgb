@@ -3,6 +3,21 @@
 Thanks for helping. Bug reports, docs fixes, new finance templates, integrations
 and validation improvements are all welcome.
 
+## Finding and claiming work
+
+- Open work is tracked on the roadmap board:
+  https://github.com/orgs/esploro-group/projects/1
+- Issues labelled `good first issue` are small and self-contained. Issues
+  labelled `agent-ready` name the files involved and list "Done when" criteria.
+  `domain-review` issues need finance or model-risk knowledge rather than code,
+  and `research` issues are open questions where a notebook or write-up counts.
+- To claim an issue, comment on it saying you are working on it. If nobody has
+  claimed it, it is yours; if there has been no activity for two weeks, someone
+  else may pick it up.
+- Keep each pull request to one issue and link it with `Fixes #N`.
+- [AGENTS.md](AGENTS.md) lists the layout, commands and conventions in one
+  place, for people and coding agents alike.
+
 ## Set up
 
 ```bash
@@ -23,7 +38,7 @@ cd studio-ui/dashboard && npm ci && npm run dev
 These are the checks CI runs:
 
 ```bash
-OMP_NUM_THREADS=1 uv run pytest            # full suite, a few minutes on one core
+OMP_NUM_THREADS=1 uv run pytest            # full suite, about 7 minutes on one core
 uv run ruff check src tests examples scripts
 uv run black --check src tests examples scripts
 uv run mypy src
