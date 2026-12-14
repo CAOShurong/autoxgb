@@ -58,11 +58,11 @@
           </router-link>
 
           <router-link
-            to="/chat"
+            to="/models"
             class="flex flex-col items-center p-4 rounded-lg border-2 border-gray-200 dark:border-gray-700 hover:border-orange-500 dark:hover:border-orange-500 transition-colors group"
           >
-            <ChatBubbleLeftRightIcon class="w-8 h-8 text-gray-400 group-hover:text-orange-600 dark:group-hover:text-orange-400" />
-            <span class="mt-2 text-sm font-medium">Chat with Data</span>
+            <CubeIcon class="w-8 h-8 text-gray-400 group-hover:text-orange-600 dark:group-hover:text-orange-400" />
+            <span class="mt-2 text-sm font-medium">Saved Models</span>
           </router-link>
         </div>
       </div>
@@ -150,7 +150,6 @@ import {
   ArrowUpTrayIcon,
   PlayCircleIcon,
   ChartBarIcon,
-  ChatBubbleLeftRightIcon,
 } from '@heroicons/vue/24/outline'
 
 const stats = ref<DashboardStats | null>(null)

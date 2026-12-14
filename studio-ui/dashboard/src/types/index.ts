@@ -47,12 +47,20 @@ export interface FeatureImportance {
 export interface Model {
   id: number
   experimentId: number
+  experimentName: string
   name: string
-  filepath: string
+  task: TaskType | null
+  metrics: Record<string, number>
   fileSize: number
-  version: string
   createdAt: string
   isActive: boolean
+}
+
+export interface PredictionResult {
+  predictions: Array<number | string>
+  // Classification only; columns follow `classes`.
+  classes?: Array<number | string>
+  probabilities?: number[][]
 }
 
 export interface Suggestion {
@@ -65,21 +73,6 @@ export interface Suggestion {
   action?: string
   impact?: string
   createdAt: string
-}
-
-export interface ChatMessage {
-  id: string
-  role: 'user' | 'assistant'
-  content: string
-  intent?: string
-  actions?: ChatAction[]
-  createdAt: string
-}
-
-export interface ChatAction {
-  label: string
-  type: string
-  href?: string
 }
 
 export interface TrainingProgress {

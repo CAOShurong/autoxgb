@@ -10,6 +10,7 @@ Usage:
 
 from fastapi import FastAPI, HTTPException, UploadFile, File, WebSocket, WebSocketDisconnect, APIRouter, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from typing import Optional, Dict, Any, List, Set
 import pandas as pd
@@ -181,6 +182,9 @@ def create_app(
 
     class PredictRequest(BaseModel):
         data: List[Dict[str, Any]]
+
+    class ActiveRequest(BaseModel):
+        isActive: bool = True
 
     # ============================================================
     # Dashboard
@@ -793,44 +797,60 @@ def create_app(
     # Models
     # ============================================================
 
+    _MODEL_SELECT = '''
+        SELECT m.*, e.name as experiment_name
+        FROM models m
+        LEFT JOIN experiments e ON m.experiment_id = e.id
+    '''
+
+    def _model_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
+        """Serialise a models row in the camelCase shape the Studio expects."""
+        m = dict(row)
+        filepath = Path(m["filepath"])
+        return {
+            "id": m["id"],
+            "name": m["name"],
+            "experimentId": m["experiment_id"],
+            "experimentName": m.get("experiment_name") or "Unknown",
+            "task": m.get("task"),
+            "metrics": json.loads(m["metrics"]) if m.get("metrics") else {},
+            "isActive": bool(m.get("is_active")),
+            "fileSize": filepath.stat().st_size if filepath.exists() else 0,
+            "createdAt": m.get("created_at") or "",
+        }
+
+    def _model_row(model_id: int) -> sqlite3.Row:
+        conn = get_db()
+        row = conn.execute(_MODEL_SELECT + " WHERE m.id = ?", (model_id,)).fetchone()
+        conn.close()
+        if not row:
+            raise HTTPException(status_code=404, detail="Model not found")
+        return row
+
     @api.get("/models")
     async def list_models():
         """List all models."""
         conn = get_db()
-        c = conn.cursor()
-        rows = c.execute('''
-            SELECT m.*, e.name as experiment_name
-            FROM models m
-            LEFT JOIN experiments e ON m.experiment_id = e.id
-            ORDER BY m.created_at DESC
-        ''').fetchall()
+        rows = conn.execute(_MODEL_SELECT + " ORDER BY m.created_at DESC, m.id DESC").fetchall()
         conn.close()
-
-        models = []
-        for row in rows:
-            m = dict(row)
-            m["metrics"] = json.loads(m["metrics"]) if m["metrics"] else {}
-            m["isActive"] = bool(m["is_active"])
-            m["experimentName"] = m.get("experiment_name", "Unknown")
-            m["createdAt"] = m.get("created_at", "")
-            models.append(m)
-
-        return models
+        return [_model_to_dict(row) for row in rows]
 
     @api.get("/models/{model_id}")
     async def get_model(model_id: int):
         """Get model by ID."""
-        conn = get_db()
-        c = conn.cursor()
-        row = c.execute("SELECT * FROM models WHERE id = ?", (model_id,)).fetchone()
-        conn.close()
+        return _model_to_dict(_model_row(model_id))
 
-        if not row:
-            raise HTTPException(status_code=404, detail="Model not found")
-
-        m = dict(row)
-        m["metrics"] = json.loads(m["metrics"]) if m["metrics"] else {}
-        return m
+    @api.get("/models/{model_id}/download")
+    async def download_model(model_id: int):
+        """Download the pickled model file. Only load pickles you trust."""
+        filepath = Path(_model_row(model_id)["filepath"])
+        if not filepath.exists():
+            raise HTTPException(status_code=404, detail="Model file not found")
+        return FileResponse(
+            str(filepath),
+            media_type="application/octet-stream",
+            filename=f"autoxgb_model_{model_id}.pkl",
+        )
 
     @api.delete("/models/{model_id}")
     async def delete_model(model_id: int):
@@ -851,8 +871,17 @@ def create_app(
         return {"status": "deleted", "id": model_id}
 
     @api.patch("/models/{model_id}/active")
-    async def set_model_active(model_id: int, is_active: bool = True):
-        """Set model as active/inactive."""
+    async def set_model_active(
+        model_id: int,
+        request: Optional[ActiveRequest] = None,
+        is_active: Optional[bool] = None,
+    ):
+        """Set model as active/inactive (JSON body ``{"isActive": bool}`` or ``?is_active=``)."""
+        _model_row(model_id)
+        if request is not None:
+            is_active = request.isActive
+        elif is_active is None:
+            is_active = True
         conn = get_db()
         c = conn.cursor()
 
@@ -880,14 +909,25 @@ def create_app(
         filepath = Path(row["filepath"])
         if not filepath.exists():
             raise HTTPException(status_code=404, detail="Model file not found")
+        if not request.data:
+            raise HTTPException(status_code=422, detail="data must contain at least one record")
 
         trainer = AutoXGBTrainer.load(str(filepath))
         df = pd.DataFrame(request.data)
-        predictions = trainer.predict(df)
+        try:
+            predictions = trainer.predict(df)
+        except Exception as exc:  # surface missing/ill-typed columns as a client error
+            raise HTTPException(status_code=422, detail=f"Prediction failed: {exc}")
 
-        return {
+        result: Dict[str, Any] = {
             "predictions": predictions.tolist() if hasattr(predictions, 'tolist') else list(predictions)
         }
+        if trainer.task == "classification" and trainer.classes_ is not None:
+            result["classes"] = [
+                c.item() if hasattr(c, "item") else c for c in trainer.classes_
+            ]
+            result["probabilities"] = trainer.predict_proba(df).tolist()
+        return result
 
     # ============================================================
     # Chat

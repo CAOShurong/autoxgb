@@ -40,7 +40,7 @@ export const useModelsStore = defineStore('models', () => {
 
   async function toggleModelStatus(id: number, active: boolean) {
     try {
-      await api.updateModel(id, { active })
+      await api.setModelActive(id, active)
       await fetchModels()
     } catch (e: any) {
       error.value = e.message || 'Failed to update model status'
@@ -68,9 +68,9 @@ export const useModelsStore = defineStore('models', () => {
     }
   }
 
-  async function testPrediction(id: number, data: Record<string, any>) {
+  async function testPrediction(id: number, records: Record<string, unknown>[]) {
     try {
-      const response = await api.testPrediction(id, data)
+      const response = await api.predictWithModel(id, records)
       return response.data
     } catch (e: any) {
       error.value = e.message || 'Failed to test prediction'

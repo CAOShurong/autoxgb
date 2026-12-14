@@ -30,10 +30,10 @@
                 <span
                   :class="[
                     'badge badge-xs',
-                    model.active ? 'badge-success' : 'bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-300',
+                    model.isActive ? 'badge-success' : 'bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-300',
                   ]"
                 >
-                  {{ model.active ? 'Active' : 'Inactive' }}
+                  {{ model.isActive ? 'Active' : 'Inactive' }}
                 </span>
               </div>
               <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">
@@ -50,19 +50,18 @@
                     },
                   ]"
                 >
-                  {{ model.task }}
+                  {{ model.task ?? 'unknown task' }}
                 </span>
-                <span>Version {{ model.version }}</span>
-                <span>{{ formatFileSize(model.size) }}</span>
+                <span>{{ formatFileSize(model.fileSize) }}</span>
                 <span>Created {{ formatDate(model.createdAt) }}</span>
               </div>
-              <div v-if="model.metrics" class="mt-3 flex flex-wrap gap-3">
+              <div v-if="Object.keys(model.metrics).length" class="mt-3 flex flex-wrap gap-3">
                 <div
                   v-for="(value, key) in model.metrics"
                   :key="key"
                   class="text-sm"
                 >
-                  <span class="text-gray-500">{{ formatMetricName(key) }}:</span>
+                  <span class="text-gray-500">{{ formatMetricName(String(key)) }}:</span>
                   <span class="font-medium ml-1">{{ formatMetric(value) }}</span>
                 </div>
               </div>
@@ -73,13 +72,13 @@
               @click="toggleModelStatus(model)"
               :class="[
                 'p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700',
-                model.active
+                model.isActive
                   ? 'text-green-600 dark:text-green-400'
                   : 'text-gray-400 hover:text-green-600 dark:hover:text-green-400',
               ]"
-              :title="model.active ? 'Deactivate' : 'Activate'"
+              :title="model.isActive ? 'Deactivate' : 'Activate'"
             >
-              <CheckCircleIcon v-if="model.active" class="w-5 h-5" />
+              <CheckCircleIcon v-if="model.isActive" class="w-5 h-5" />
               <CircleStackIcon v-else class="w-5 h-5" />
             </button>
             <button
@@ -142,7 +141,7 @@
 
           <div class="space-y-4">
             <div>
-              <label class="block text-sm font-medium mb-2">Input Features (JSON)</label>
+              <label class="block text-sm font-medium mb-2">Input rows (JSON)</label>
               <textarea
                 v-model="testInput"
                 class="input font-mono text-sm"
@@ -150,38 +149,37 @@
                 placeholder='{\n  "feature1": 123,\n  "feature2": "value",\n  ...\n}'
               ></textarea>
               <p class="text-xs text-gray-500 mt-1">
-                Enter feature values as JSON object
+                One JSON object of raw feature values, or an array of objects. Columns must match the training data.
               </p>
             </div>
 
             <div v-if="predictionResult" class="p-4 bg-gray-50 dark:bg-gray-700 rounded-lg">
               <h4 class="font-medium mb-2">Prediction Result</h4>
-              <div class="space-y-2">
-                <div v-if="predictionResult.prediction !== undefined">
-                  <span class="text-sm text-gray-500">Prediction:</span>
-                  <span class="ml-2 font-semibold text-lg">{{ predictionResult.prediction }}</span>
+              <div
+                v-for="(prediction, row) in predictionResult.predictions"
+                :key="row"
+                class="space-y-2 mb-3"
+              >
+                <div>
+                  <span class="text-sm text-gray-500">
+                    {{ predictionResult.predictions.length > 1 ? `Row ${row + 1}:` : 'Prediction:' }}
+                  </span>
+                  <span class="ml-2 font-semibold text-lg">{{ prediction }}</span>
                 </div>
-                <div v-if="predictionResult.probability">
-                  <span class="text-sm text-gray-500">Confidence:</span>
-                  <span class="ml-2 font-medium">{{ (predictionResult.probability * 100).toFixed(2) }}%</span>
-                </div>
-                <div v-if="predictionResult.probabilities" class="mt-3">
-                  <span class="text-sm text-gray-500 block mb-2">Class Probabilities:</span>
-                  <div class="space-y-1">
-                    <div
-                      v-for="(prob, cls) in predictionResult.probabilities"
-                      :key="cls"
-                      class="flex items-center"
-                    >
-                      <span class="w-20 text-sm">{{ cls }}</span>
-                      <div class="flex-1 bg-gray-200 dark:bg-gray-600 rounded-full h-2 ml-2">
-                        <div
-                          class="bg-primary-500 h-2 rounded-full"
-                          :style="{ width: (prob * 100) + '%' }"
-                        />
-                      </div>
-                      <span class="ml-2 text-sm">{{ (prob * 100).toFixed(1) }}%</span>
+                <div v-if="predictionResult.probabilities && predictionResult.classes" class="space-y-1">
+                  <div
+                    v-for="(prob, i) in predictionResult.probabilities[row]"
+                    :key="i"
+                    class="flex items-center"
+                  >
+                    <span class="w-20 text-sm">{{ predictionResult.classes[i] }}</span>
+                    <div class="flex-1 bg-gray-200 dark:bg-gray-600 rounded-full h-2 ml-2">
+                      <div
+                        class="bg-primary-500 h-2 rounded-full"
+                        :style="{ width: prob * 100 + '%' }"
+                      />
                     </div>
+                    <span class="ml-2 text-sm">{{ (prob * 100).toFixed(1) }}%</span>
                   </div>
                 </div>
               </div>
@@ -210,7 +208,7 @@ import { ref, onMounted } from 'vue'
 import { formatDistanceToNow } from 'date-fns'
 import { useModelsStore } from '@/stores/models'
 import { useUIStore } from '@/stores/ui'
-import type { Model } from '@/types'
+import type { Model, PredictionResult } from '@/types'
 import {
   CubeIcon,
   BeakerIcon,
@@ -228,16 +226,16 @@ const uiStore = useUIStore()
 const showTestPredictionModal = ref(false)
 const selectedModel = ref<Model | null>(null)
 const testInput = ref('')
-const predictionResult = ref<any>(null)
+const predictionResult = ref<PredictionResult | null>(null)
 const testing = ref(false)
 
 async function toggleModelStatus(model: Model) {
   try {
-    await modelsStore.toggleModelStatus(model.id, !model.active)
+    await modelsStore.toggleModelStatus(model.id, !model.isActive)
     uiStore.addNotification({
       type: 'success',
       title: 'Model updated',
-      message: `${model.name} is now ${!model.active ? 'active' : 'inactive'}`,
+      message: `${model.name} is now ${!model.isActive ? 'active' : 'inactive'}`,
     })
   } catch (error) {
     uiStore.addNotification({
@@ -260,8 +258,9 @@ async function testPrediction() {
 
   testing.value = true
   try {
-    const data = JSON.parse(testInput.value)
-    const result = await modelsStore.testPrediction(selectedModel.value.id, data)
+    const parsed = JSON.parse(testInput.value)
+    const records = Array.isArray(parsed) ? parsed : [parsed]
+    const result = await modelsStore.testPrediction(selectedModel.value.id, records)
     predictionResult.value = result
 
     uiStore.addNotification({
@@ -273,7 +272,7 @@ async function testPrediction() {
     uiStore.addNotification({
       type: 'error',
       title: 'Prediction failed',
-      message: error.message || 'Invalid input or prediction error',
+      message: error.response?.data?.detail || error.message || 'Invalid input or prediction error',
     })
   } finally {
     testing.value = false
@@ -288,7 +287,7 @@ async function downloadModel(model: Model) {
     const url = window.URL.createObjectURL(new Blob([response.data]))
     const link = document.createElement('a')
     link.href = url
-    link.setAttribute('download', `${model.name}_v${model.version}.pkl`)
+    link.setAttribute('download', `autoxgb_model_${model.id}.pkl`)
     document.body.appendChild(link)
     link.click()
     link.remove()
@@ -337,8 +336,8 @@ function formatDate(date: string) {
   return formatDistanceToNow(new Date(date), { addSuffix: true })
 }
 
-function formatMetric(value: number) {
-  return value?.toFixed(4) || '-'
+function formatMetric(value: unknown) {
+  return typeof value === 'number' ? value.toFixed(4) : '-'
 }
 
 function formatMetricName(key: string) {

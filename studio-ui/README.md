@@ -25,10 +25,18 @@ Requires Node 18 or later. `npm run build` writes a static bundle to `dashboard/
 
 Working end to end: Datasets (upload and preview), Training (with time column
 and live trial progress), Experiments (metrics, walk-forward table, SHAP, model
-card).
+card), Models (activate, download the `.pkl`, test a prediction from JSON
+rows).
 
-Experimental: the Chat, Pipelines and Models views. They have known TypeScript
-errors (`npm run type-check`) and are not covered by tests.
+`npm run build` type-checks with `vue-tsc` before bundling, and CI runs it on
+every push.
+
+Removed before the open-source release: the Chat and Pipelines views. Both
+called API endpoints that were never implemented (chat sessions, pipeline
+create/run), so they could not work. For conversational use, connect an AI
+assistant to the [MCP server](../docs/mcp.md) instead. The Python
+`autoxgb.pipelines` module and the read-only `/api/pipelines` endpoints are
+unchanged.
 
 The API has no authentication. Keep it on `127.0.0.1`, or put it behind your
 own auth proxy. See [SECURITY.md](../SECURITY.md).

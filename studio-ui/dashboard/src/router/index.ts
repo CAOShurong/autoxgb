@@ -34,18 +34,6 @@ const router = createRouter({
       meta: { title: 'Models' },
     },
     {
-      path: '/pipelines',
-      name: 'pipelines',
-      component: () => import('@/views/Pipelines.vue'),
-      meta: { title: 'Pipelines' },
-    },
-    {
-      path: '/chat',
-      name: 'chat',
-      component: () => import('@/views/Chat.vue'),
-      meta: { title: 'Chat' },
-    },
-    {
       path: '/settings',
       name: 'settings',
       component: () => import('@/views/Settings.vue'),

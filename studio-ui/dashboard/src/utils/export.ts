@@ -5,7 +5,8 @@ export interface ExportData {
   exportDate: string
   experiments: Experiment[]
   models?: Model[]
-  datasets?: Dataset[]
+  // File paths are stripped on export.
+  datasets?: Array<Omit<Dataset, 'filepath'> & { filepath?: string }>
 }
 
 export function exportToJSON(data: ExportData): void {

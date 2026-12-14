@@ -50,7 +50,7 @@ jobs:
           PY
 
   studio:
-    name: Studio UI build
+    name: Studio UI type-check and build
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -63,4 +63,7 @@ jobs:
           cache: npm
           cache-dependency-path: studio-ui/dashboard/package-lock.json
       - run: npm ci
-      - run: npm run build
+      - name: Type-check (vue-tsc)
+        run: npm run type-check
+      - name: Build
+        run: npm run build

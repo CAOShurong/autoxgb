@@ -29,24 +29,30 @@
             v-for="item in navigation"
             :key="item.path"
             :to="item.path"
-            v-slot="{ isActive }"
-            class="flex items-center px-3 py-2 text-sm font-medium rounded-lg transition-colors group"
-            :class="[
-              isActive
-                ? 'bg-primary-50 text-primary-700 dark:bg-primary-900 dark:text-primary-200'
-                : 'text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700',
-            ]"
+            custom
+            v-slot="{ href, navigate, isActive, isExactActive }"
           >
+            <a
+              :href="href"
+              @click="navigate"
+              class="flex items-center px-3 py-2 text-sm font-medium rounded-lg transition-colors group"
+              :class="[
+                (item.path === '/' ? isExactActive : isActive)
+                  ? 'bg-primary-50 text-primary-700 dark:bg-primary-900 dark:text-primary-200'
+                  : 'text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700',
+              ]"
+            >
             <component
               :is="item.icon"
               class="w-5 h-5 flex-shrink-0"
               :class="[
-                isActive
+                (item.path === '/' ? isExactActive : isActive)
                   ? 'text-primary-600 dark:text-primary-400'
                   : 'text-gray-400 group-hover:text-gray-600 dark:group-hover:text-gray-300',
               ]"
             />
             <span v-if="!uiStore.sidebarCollapsed" class="ml-3">{{ item.name }}</span>
+            </a>
           </router-link>
         </nav>
 
@@ -158,8 +164,6 @@ import {
   PlayCircleIcon,
   BeakerIcon,
   CubeIcon,
-  CubeTransparentIcon,
-  ChatBubbleLeftRightIcon,
   Cog6ToothIcon,
   SunIcon,
   MoonIcon,
@@ -175,10 +179,8 @@ const navigation = [
   { name: 'Dashboard', path: '/', icon: HomeIcon },
   { name: 'Datasets', path: '/datasets', icon: FolderIcon },
   { name: 'Training', path: '/training', icon: PlayCircleIcon },
-  { name: 'Pipelines', path: '/pipelines', icon: CubeTransparentIcon },
   { name: 'Experiments', path: '/experiments', icon: BeakerIcon },
   { name: 'Models', path: '/models', icon: CubeIcon },
-  { name: 'Chat', path: '/chat', icon: ChatBubbleLeftRightIcon },
   { name: 'Settings', path: '/settings', icon: Cog6ToothIcon },
 ]
 

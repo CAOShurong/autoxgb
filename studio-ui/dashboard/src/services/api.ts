@@ -3,8 +3,8 @@ import type {
   Dataset,
   Experiment,
   Model,
+  PredictionResult,
   Suggestion,
-  ChatMessage,
   DashboardStats,
   TrainingProgress,
 } from '@/types'
@@ -79,15 +79,11 @@ export const deleteModel = (id: number) =>
 export const setModelActive = (id: number, isActive: boolean) =>
   api.patch(`/models/${id}/active`, { isActive })
 
-// Chat
-export const sendChatMessage = (message: string, context: Record<string, any>) =>
-  api.post<{ message: string; intent: string; actions: any[] }>('/chat', {
-    message,
-    context,
-  })
+export const downloadModel = (id: number) =>
+  api.get<Blob>(`/models/${id}/download`, { responseType: 'blob' })
 
-export const getChatHistory = (sessionId: string) =>
-  api.get<ChatMessage[]>(`/chat/${sessionId}`)
+export const predictWithModel = (id: number, records: Record<string, unknown>[]) =>
+  api.post<PredictionResult>(`/models/${id}/predict`, { data: records })
 
 // Training (will use WebSocket in components)
 export const getTrainingStatus = (experimentId: number) =>

@@ -12,7 +12,6 @@ export interface KeyboardShortcut {
 }
 
 export function useKeyboardShortcuts(shortcuts: KeyboardShortcut[]) {
-  const router = useRouter()
 
   function handleKeyPress(event: KeyboardEvent) {
     // Don't trigger shortcuts when typing in input fields
@@ -95,12 +94,6 @@ export function useGlobalShortcuts() {
       ctrl: false,
       description: 'Go to Models',
       action: () => router.push('/models'),
-    },
-    {
-      key: 'c',
-      ctrl: false,
-      description: 'Go to Chat',
-      action: () => router.push('/chat'),
     },
     {
       key: ',',

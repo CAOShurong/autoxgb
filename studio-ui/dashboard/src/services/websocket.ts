@@ -6,7 +6,6 @@ export type WebSocketEventType =
   | 'training_failed'
   | 'experiment_update'
   | 'model_ready'
-  | 'chat_message'
   | 'task_progress'     // FastWorker message type
   | 'task_complete'     // FastWorker message type
   | 'task_failed'       // FastWorker message type
