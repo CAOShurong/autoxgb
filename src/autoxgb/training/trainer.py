@@ -325,6 +325,24 @@ class AutoXGBTrainer:
             Xte = enc.transform(X_train.iloc[te])
             fold_data.append((Xtr, y_train.iloc[tr], Xte, y_train.iloc[te]))
 
+        # Without walk-forward folds, tune on an inner split of the training rows
+        # so the holdout that is reported is never used to choose hyperparameters.
+        tune_data = (X_train_encoded, y_train, X_val_encoded, y_val)
+        if not fold_data and self.validation_info.get("strategy") == "random_holdout":
+            inner = self._inner_tuning_split(task, X_train, y_train)
+            if inner is not None:
+                tune_data = inner
+                self.validation_info["description"] += (
+                    "; hyperparameters tuned on an inner 20% split of the training rows"
+                )
+                self.validation_info["tuning"] = "inner_split"
+            else:
+                self.validation_info["description"] += (
+                    "; too few rows for an inner tuning split, so hyperparameters were "
+                    "tuned on the holdout and its metrics are optimistic"
+                )
+                self.validation_info["tuning"] = "holdout"
+
         optimizer = HyperparameterOptimizer(
             n_trials=self.n_trials,
             random_seed=self.random_seed,
@@ -343,9 +361,10 @@ class AutoXGBTrainer:
                     scores.append(self._score(task, self._evaluate(task, model, Xte, yte.values)))
                 finite = [s for s in scores if np.isfinite(s)]
                 return float(np.mean(finite)) if finite else float("-inf")
+            Xtr, ytr, Xte, yte = tune_data
             model = self._make_model(task, params, n_classes)
-            model.fit(X_train_encoded, y_train, eval_set=[(X_val_encoded, y_val)], verbose=False)
-            return self._score(task, self._evaluate(task, model, X_val_encoded, y_val.values))
+            model.fit(Xtr, ytr, verbose=False)
+            return self._score(task, self._evaluate(task, model, Xte, yte.values))
 
         callbacks = []
         if progress_callback is not None:
@@ -396,6 +415,36 @@ class AutoXGBTrainer:
         self.holdout_features_ = X_val
 
         return self
+
+    def _inner_tuning_split(
+        self, task: str, X_train: pd.DataFrame, y_train: pd.Series
+    ) -> Optional[tuple]:
+        """Encode an inner train/validation split of the training rows for tuning.
+
+        Returns None when the training window is too small to split (fewer than
+        20 rows, or a class missing from either side).
+        """
+        if len(X_train) < 20:
+            return None
+        positions = np.arange(len(X_train))
+        stratify = (
+            y_train.values
+            if task == "classification" and y_train.value_counts().min() >= 2
+            else None
+        )
+        try:
+            tr, va = train_test_split(
+                positions, test_size=0.2, random_state=self.random_seed, stratify=stratify
+            )
+        except ValueError:
+            tr, va = train_test_split(positions, test_size=0.2, random_state=self.random_seed)
+        y_tr, y_va = y_train.iloc[tr], y_train.iloc[va]
+        if task == "classification" and (y_tr.nunique() < y_train.nunique() or y_va.nunique() < 2):
+            return None
+        enc = AutoEncoder()
+        X_tr = enc.fit_transform(X_train.iloc[tr], y_tr)
+        X_va = enc.transform(X_train.iloc[va])
+        return X_tr, y_tr, X_va, y_va
 
     def predict(self, X: Union[pd.DataFrame, np.ndarray]) -> np.ndarray:
         """

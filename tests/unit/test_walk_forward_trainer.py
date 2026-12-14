@@ -88,3 +88,38 @@ def test_regression_walk_forward():
     trainer.fit(X, y)
     assert trainer.optimisation_metric == "mae"
     assert set(trainer.walk_forward_results["mean"]) >= {"rmse", "mae"}
+
+
+def test_random_holdout_is_not_used_for_tuning(monkeypatch):
+    """Optuna must select on an inner split of the training rows; the reported
+    holdout is evaluated once, by the final model."""
+    rng = np.random.default_rng(5)
+    n = 500
+    X = pd.DataFrame({"a": rng.normal(size=n), "b": rng.normal(size=n)})
+    y = pd.Series((X["a"] + rng.normal(scale=0.5, size=n) > 0).astype(int))
+
+    eval_sizes = []
+    original = AutoXGBTrainer._evaluate
+
+    def spy(self, task, model, X_eval, y_eval):
+        eval_sizes.append(len(y_eval))
+        return original(self, task, model, X_eval, y_eval)
+
+    monkeypatch.setattr(AutoXGBTrainer, "_evaluate", spy)
+    trainer = AutoXGBTrainer(task="classification", n_trials=3, metric="roc_auc")
+    trainer.fit(X, y, test_size=0.2)
+
+    holdout, inner = 100, 80  # 20% of 500; 20% of the 400 training rows
+    assert eval_sizes[:-1] == [inner] * 3  # one per Optuna trial
+    assert eval_sizes[-1] == holdout  # final model on the untouched holdout
+    assert trainer.validation_info["tuning"] == "inner_split"
+    assert "inner 20% split" in trainer.validation_info["description"]
+
+
+def test_tiny_data_falls_back_and_says_so():
+    X = pd.DataFrame({"a": np.arange(15.0)})
+    y = pd.Series([0, 1] * 7 + [0])
+    trainer = AutoXGBTrainer(task="classification", n_trials=1)
+    trainer.fit(X, y, test_size=0.2)
+    assert trainer.validation_info["tuning"] == "holdout"
+    assert "optimistic" in trainer.validation_info["description"]
