@@ -31,6 +31,11 @@ cd studio-ui/dashboard && npm ci && npm run dev   # UI on http://localhost:3000
 
 ![Walk-forward fold table](assets/screenshots/studio-walk-forward.png)
 
+4. **Models.** Every completed experiment saves a model. Activate one, download
+   it, or open its experiment to score it again.
+
+![Saved models](assets/screenshots/studio-models.png)
+
 ## API
 
 The UI talks to these endpoints, which you can also script against:

@@ -20,8 +20,9 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/studio-walk-forward.png" alt="AutoXGBoost Studio: walk-forward fold table and out-of-time holdout metrics" width="820">
+  <img src="docs/assets/screenshots/studio-walk-forward.png" alt="AutoXGBoost Studio: out-of-time holdout metrics above the walk-forward fold table for a US Treasury next-week-direction model" width="720">
 </p>
+<p align="center"><sub>A real run on public US Treasury data. The walk-forward folds used for tuning average ROC AUC 0.54; the untouched out-of-time holdout scores 0.48. The holdout is the number to quote, and here it says there is no edge.</sub></p>
 
 Most AutoML tools score models on a random split. On market, credit and fraud
 data, that lets a model learn from the future it is then scored on: a model
@@ -303,9 +304,13 @@ somewhere else, allow it with `autoxgb serve --cors-origin <origin>`. See the
     <td align="center">SHAP on held-out rows (UCI credit default)</td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/assets/screenshots/studio-model-card.png" alt="Generated model card"></td>
+    <td><img src="docs/assets/screenshots/studio-model-card.png" alt="Generated model card"></td>
+    <td><img src="docs/assets/screenshots/studio-models.png" alt="Saved models with their holdout metrics"></td>
   </tr>
-  <tr><td colspan="2" align="center">Model card, generated from the experiment and downloadable as Markdown</td></tr>
+  <tr>
+    <td align="center">Model card, generated from the experiment and downloadable as Markdown</td>
+    <td align="center">Saved models: activate, download, test-score</td>
+  </tr>
 </table>
 
 ## Architecture
