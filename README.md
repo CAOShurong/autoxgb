@@ -386,7 +386,9 @@ pickles: load only models you trust.
 <!-- contributors:start -->
 ## Contributors
 
-No outside contributions yet. Yours could be the first.
+Thank you to everyone who has contributed:
+
+<a href="https://github.com/Wareeday" title="Wareeday"><img src="https://github.com/Wareeday.png?size=96" width="48" height="48" alt="Wareeday"></a>
 
 Want to join them? Pick a [good first issue](https://github.com/esploro-group/autoxgb/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22+no%3Aassignee), comment to claim it, and see [CONTRIBUTING.md](CONTRIBUTING.md).
 <!-- contributors:end -->
