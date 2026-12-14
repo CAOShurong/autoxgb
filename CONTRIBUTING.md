@@ -8,7 +8,7 @@ and validation improvements are all welcome.
 ```bash
 git clone https://github.com/esploro-group/autoxgb.git
 cd autoxgb
-uv sync --all-extras          # core + dev + mcp + integrations
+uv sync --all-extras          # core, dev tools, MLflow/ONNX/LangChain/notebook extras
 uv run pre-commit install     # optional
 ```
 
@@ -20,14 +20,22 @@ cd studio-ui/dashboard && npm ci && npm run dev
 
 ## Before you open a pull request
 
+These are the checks CI runs:
+
 ```bash
-OMP_NUM_THREADS=1 uv run pytest   # full suite, about 2 minutes on one core (what CI runs)
-uv run ruff check src tests
-cd studio-ui/dashboard && npm run build   # if you touched the UI
+OMP_NUM_THREADS=1 uv run pytest            # full suite, a few minutes on one core
+uv run ruff check src tests examples scripts
+uv run black --check src tests examples scripts
+uv run mypy src
+cd studio-ui/dashboard && npm run build    # if you touched the UI: vue-tsc type-check, then build
 ```
 
+`uv run black src tests examples scripts` and `uv run ruff check --fix ...` fix
+most findings. The pre-commit hooks run the same tools.
+
 - Put unit tests in `tests/unit/`, integration tests in `tests/integration/`,
-  MCP tests in `tests/mcp/`. Keep `n_trials` tiny (2-3) in tests.
+  MCP tests in `tests/mcp/`, Studio API tests in `tests/api/`. Keep `n_trials`
+  tiny (1-3) in tests.
 - New features need a test. Bug fixes need a test that failed before the fix.
 - Mark anything that takes more than ~10 s with `@pytest.mark.slow`.
 - Tests that need network access must skip cleanly when offline.
@@ -43,6 +51,14 @@ cd studio-ui/dashboard && npm run build   # if you touched the UI
   trades, credit decisions or investments. Keep docs and tool descriptions that way.
 - **No private data.** Use synthetic data or datasets whose licence allows
   redistribution (or download them at runtime).
+
+## Releases
+
+Maintainers bump `__version__` in `src/autoxgb/__init__.py` and the versions in
+`mcp/server.json`, move the `[Unreleased]` changelog entries under the new
+version, and push a `vX.Y.Z` tag. `.github/workflows/release.yml` checks that
+the versions match, builds, runs `twine check` and publishes `autoxgboost` to
+PyPI with trusted publishing.
 
 ## Commit style
 

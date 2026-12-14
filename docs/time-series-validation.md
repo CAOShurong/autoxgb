@@ -38,8 +38,11 @@ The same path is used by the CLI (`--time-column`), the sklearn wrappers
 field. The model card records the strategy.
 
 Without a time column, AutoXGBoost uses a random holdout (stratified for
-classification). It says so in its output, so you can tell which scheme
-produced a number.
+classification). Optuna tunes on an inner 20% split of the remaining training
+rows, so the holdout is scored once, by the final model. It says so in its
+output, so you can tell which scheme produced a number. (With fewer than 20
+training rows there is no inner split; the description then warns that the
+holdout metrics are optimistic.)
 
 ## Choosing `gap`
 

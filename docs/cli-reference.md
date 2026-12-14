@@ -63,8 +63,13 @@ Writes the following to `--output` (default `explanations`):
 
 ## `autoxgb forecast DATA_PATH TIMESTAMP_COL TARGET`
 
-Uses `TemporalForecaster` with automatic lag, rolling, seasonal and holiday
-features. Options:
+Uses `TemporalForecaster` with automatic lag, rolling, calendar and holiday
+features. Target-derived features on row t use values up to t-1 only, and
+multi-step forecasts are recursive: each prediction becomes history for the
+next step. Writes `forecast.csv` with `step`, the forecast timestamp, `forecast`
+and a 95% quantile interval (`lower_bound`, `upper_bound`). Future timestamps
+follow the spacing of the input data. Compare the result with a naive
+last-value forecast before trusting it. Options:
 
 - `--horizon` (default 7)
 - `--frequency`: `D`, `H`, `W` or `M`

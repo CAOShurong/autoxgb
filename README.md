@@ -7,8 +7,8 @@
 
 <p align="center">
   <strong>AutoML for financial tabular data, built around XGBoost.</strong><br>
-  Walk-forward validation that never peeks at the future, SHAP explanations, model cards,
-  and an MCP server so your AI assistant can do the same.
+  Walk-forward validation that does not peek at the future, SHAP explanations, model cards,
+  and an MCP server so your AI assistant can run the same workflow.
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/python-3.12%2B-14324f" alt="Python 3.12+">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-b79b52" alt="MIT licence"></a>
   <a href="docs/mcp.md"><img src="https://img.shields.io/badge/MCP-server-14324f" alt="MCP server"></a>
-  <img src="https://img.shields.io/badge/XGBoost-%20Optuna%20%C2%B7%20SHAP-b79b52" alt="XGBoost, Optuna, SHAP">
+  <img src="https://img.shields.io/badge/status-alpha-b79b52" alt="Status: alpha">
 </p>
 
 <p align="center">
@@ -25,62 +25,108 @@
 
 Most AutoML tools score models on a random split. On market, credit and fraud
 data, that lets a model learn from the future it is then scored on, and the
-reported accuracy quietly turns into a backtest artefact. AutoXGBoost is
-opinionated about this. Give it a time column and every step runs in time
-order:
+reported accuracy turns into a backtest artefact. AutoXGBoost is opinionated
+about this. Give it a time column and every step runs in time order:
 
 - preprocessing is fitted per fold, on past rows only;
 - Optuna tunes on expanding-window folds, with an embargo gap;
 - the final score comes from an out-of-time holdout that tuning never saw.
 
-The result arrives with what a reviewer will ask for: per-fold metrics, SHAP,
-and a model card.
+The result comes with what a model reviewer will ask for: per-fold metrics,
+SHAP explanations and a model card.
 
-## Quickstart
-
-Not on PyPI yet (the `autoxgb` name there belongs to another project), so
-install from source:
+## Quickstart (about a minute)
 
 ```bash
-git clone https://github.com/esploro-group/autoxgb.git && cd autoxgb
-uv sync                                  # Python 3.12+; add --all-extras for MLflow/ONNX/LangChain/notebook
+pip install "autoxgboost @ git+https://github.com/esploro-group/autoxgb.git"   # Python 3.12+
 
 # public data: UCI "Default of Credit Card Clients" (30,000 rows, CC BY 4.0), downloaded at runtime
-uv run python -c "from autoxgb.datasets import fetch_credit_default; fetch_credit_default().to_csv('credit.csv', index=False)"
+python -c "from autoxgb.datasets import fetch_credit_default; fetch_credit_default().to_csv('credit.csv', index=False)"
 
-uv run autoxgb train credit.csv default --n-trials 10 --metric roc_auc
-uv run autoxgb explain autoxgb_output/model.pkl credit.csv --n-samples 200
+autoxgb train credit.csv default --n-trials 10 --metric roc_auc
+autoxgb explain autoxgb_output/model.pkl credit.csv --n-samples 200
 ```
 
-In our run, with all 23 features, 10 trials and a random stratified 20% holdout,
-holdout ROC AUC was **0.7778** (accuracy 0.8188, log loss 0.4300). `explain`
-writes SHAP plots and `feature_importance.csv`. To install into an existing
-environment, use `pip install "git+https://github.com/esploro-group/autoxgb.git"`.
+After installation, the three commands took under a minute on one CPU core
+(`OMP_NUM_THREADS=1`). The runs used all 23 features and 10 Optuna trials.
+The trials were tuned on an inner split of the training rows. On the
+untouched, stratified 20% holdout, ROC AUC was **0.7717** with the versions
+pinned in `uv.lock` (accuracy 0.8178, log loss 0.4347), and 0.7777 from a
+fresh `pip install` that resolved newer libraries. Expect small differences
+across library versions and platforms. `explain` writes SHAP plots and
+`feature_importance.csv` to `explanations/`.
 
-Walk-forward on time-ordered data:
-
-```bash
-uv run python examples/walk_forward_rates.py --csv-out rates_weekly.csv   # FRED Treasury yields
-uv run autoxgb train rates_weekly.csv next_week_sign --time-column date \
-  --n-splits 5 --gap 1 --metric roc_auc --n-trials 15
-```
-
-<p align="center"><img src="docs/assets/screenshots/cli-walk-forward.png" alt="autoxgb train with --time-column: fold table and out-of-time holdout" width="720"></p>
-
-The same workflow from Python:
+From Python, with a time column:
 
 ```python
 from autoxgb import AutoXGBTrainer
 
 trainer = AutoXGBTrainer(task="classification", time_column="date", n_splits=5, gap=5,
                          metric="roc_auc", n_trials=30)
-trainer.fit(X, y)                   # X includes "date"; it is used for ordering, not as a feature
+trainer.fit(X, y)                   # X includes "date"; it orders the rows and is not a feature
 trainer.walk_forward_results        # per-fold metrics, mean and sd
 trainer.validation_info             # train/holdout periods and fold boundaries
 trainer.training_metrics            # out-of-time holdout metrics
 ```
 
-More in [docs/quickstart.md](docs/quickstart.md).
+Runnable versions of everything on this page are in [examples/](examples/) and
+[docs/quickstart.md](docs/quickstart.md).
+
+## Installation
+
+AutoXGBoost will be published on PyPI as **`autoxgboost`**. Until the first
+release, install from GitHub as above, or work from a clone:
+
+```bash
+git clone https://github.com/esploro-group/autoxgb.git && cd autoxgb
+uv sync                     # add --all-extras for MLflow, ONNX, LangChain and the notebook
+uv run autoxgb --version
+```
+
+The distribution is `autoxgboost`, but the import package and the command are
+both `autoxgb` (`import autoxgb`, `autoxgb train ...`). An `autoxgboost`
+command is also installed.
+
+> [!WARNING]
+> **Do not install the PyPI package `autoxgb` in the same environment.** It is
+> an unrelated, older project. It also installs a top-level `autoxgb` package
+> and an `autoxgb` command, so whichever of the two you install last overwrites
+> the other's files, and both end up broken. If that has happened, run
+> `pip uninstall -y autoxgb autoxgboost` and reinstall `autoxgboost`. We plan to
+> rename the import package in a future major version to remove the clash.
+
+## Why AutoXGBoost for finance
+
+**Walk-forward validation by default when time matters.** Pass `time_column`
+and AutoXGBoost sorts by it. It holds out the most recent rows (`test_size`,
+default 20%) as an out-of-time test, and tunes on `n_splits` expanding-window
+folds of the rest. `gap` rows are dropped between each train and test window,
+and before the holdout, so overlapping labels or late-arriving outcomes cannot
+leak across the boundary. Per-fold metrics are reported with mean and standard
+deviation, so you can see whether performance is stable across periods.
+[Details](docs/time-series-validation.md).
+
+**Leakage guards in the code, with tests that check them:**
+
+- Encoders and scalers are refitted inside each fold on that fold's training
+  rows. The final preprocessor is fitted on the training window only.
+- The time column orders the rows but is never a feature.
+- Without a time column, hyperparameters are tuned on an inner split of the
+  training rows. The holdout you see is scored once, by the final model.
+- Forecasting features (lags, rolling statistics, moving averages) on row t
+  use values up to t-1 only. Prediction builds them with the same code that
+  training used.
+
+**Model cards that a reviewer can read.** `generate_model_card` (MCP),
+`Workspace.model_card()` or the Studio writes Markdown. It records the data,
+the validation scheme and periods, holdout and per-fold metrics, the top
+features by mean |SHAP| on held-out rows, the intended use, and the
+limitations. Pair it with per-row SHAP breakdowns for reason codes.
+
+**Honest results.** The examples quote only numbers that this code produced,
+including unflattering ones. Predicting the weekly direction of the US 10-year
+yield from its own history scores an out-of-time ROC AUC of **0.5028**. That
+is chance, and the example says so.
 
 ## Finance use cases
 
@@ -89,23 +135,46 @@ nothing here is credit, trading or investment advice.
 
 | Use case | How AutoXGBoost helps | Be aware |
 | --- | --- | --- |
-| **Credit scoring / probability of default** | `finance_credit_scoring` template; ROC AUC or log-loss optimisation; SHAP per applicant (`explain_model(row_index=…)`); a model card that records the data, validation and metrics | Drop protected attributes yourself (the notebook drops `sex` and `marriage`). Validate out-of-time on application date. Calibrate before using probabilities as PDs |
-| **Fraud and anomaly classification** | `finance_fraud_detection` template; holdout precision, recall, F1 and a confusion matrix; a time column keeps future fraud patterns out of training | Rare positives: optimise `roc_auc` or `log_loss` rather than accuracy, and choose the operating threshold yourself. Labels often arrive late, so set `gap` to cover the label delay |
-| **Return / direction (sign) classification** | Walk-forward tuning with an embargo `gap` and an out-of-time holdout, fold-by-fold metrics, a feature panel built from public FRED data in `examples/walk_forward_rates.py` | Our weekly 10-year yield direction study scored holdout ROC AUC **0.5028**, which is chance. That is the honest answer, and the point of the example: honest validation stops you shipping noise. It is not a trading signal |
+| **Credit scoring / probability of default** | `finance_credit_scoring` template; ROC AUC or log-loss optimisation; out-of-time validation on application date; SHAP per applicant; model card. See [`examples/credit_scoring.py`](examples/credit_scoring.py) and the [UCI notebook](examples/notebooks/credit_default_walkthrough.ipynb) | Drop protected attributes and close proxies yourself (the notebook drops `sex` and `marriage`). Calibrate before using probabilities as PDs |
+| **Fraud and anomaly classification** | `finance_fraud_detection` template; walk-forward on transaction time with a `gap` for label delay; precision and recall at an alert budget. See [`examples/fraud_detection.py`](examples/fraud_detection.py) | Rare positives: optimise `roc_auc` or `log_loss`, not accuracy, and choose the operating threshold yourself. At the default 0.5 threshold, a 2% base rate can give zero recall |
+| **Return / direction (sign) classification** | Walk-forward tuning with an embargo `gap`, an out-of-time holdout and fold-by-fold metrics. Uses a feature panel built from public FRED data in [`examples/walk_forward_rates.py`](examples/walk_forward_rates.py) | The study above scored chance (0.5028). That is the point of the example: honest validation stops you shipping noise. It is not a trading signal |
+| **Single-series forecasting** | `autoxgb forecast`: lag, rolling, calendar and holiday features, quantile intervals, recursive multi-step forecasts | Compare against a naive last-value forecast. On weekly 10-year yields (close to a random walk) the naive forecast had lower 1-step error |
+
+## How it compares
+
+AutoXGBoost is narrower than general AutoML libraries by design. It covers one
+model family and spends its effort on validation and documentation. This
+comparison reflects our understanding of each project's documented defaults;
+corrections are welcome.
+
+| | Plain XGBoost | AutoGluon (Tabular) | FLAML | AutoXGBoost |
+| --- | --- | --- | --- | --- |
+| Models | XGBoost | Many (GBMs, neural nets, …), stacked ensembles | Many (LightGBM, XGBoost, RF, …) | XGBoost only |
+| Hyperparameter search | Bring your own | Opt-in (`hyperparameter_tune_kwargs`); presets and ensembling by default | Yes, cost-frugal | Optuna TPE |
+| Time-ordered validation | Bring your own (e.g. `TimeSeriesSplit`) | Pass your own `tuning_data` | `split_type="time"` | Default when `time_column` is set: expanding folds, `gap`, out-of-time holdout |
+| Preprocessing | Bring your own (native categorical support) | Automatic | Light, automatic | Automatic, refitted per fold on past rows |
+| Explanations | SHAP values via `pred_contribs=True` | Permutation feature importance | Underlying model's feature importances | SHAP (global and per row), saved with the model |
+| Model card | No | No | No | Markdown, from the training record |
+| AI-assistant interface | No | No | No | MCP server (10 tools) |
+| Maturity | Mature, widely used | Mature, widely used | Mature, widely used | Alpha (0.x) |
+
+If you want the best accuracy on a leaderboard, use AutoGluon. If you want fast
+search across many learners, use FLAML. Use AutoXGBoost when a reviewer will
+ask "how was this validated, and why did it score this applicant that way?".
 
 ## Features
 
 | | |
 | --- | --- |
-| **Preprocessing** | Type detection, imputation, one-hot/label encoding and scaling. Saved with the model, so callers pass raw frames |
-| **Tuning** | Optuna TPE over XGBoost hyperparameters. Choose the metric (`roc_auc`, `f1_score`, `log_loss`, `rmse`, …) |
-| **Validation** | Random stratified holdout, or walk-forward (expanding window, `gap` embargo, per-fold refit) plus an out-of-time holdout. See [docs](docs/time-series-validation.md) |
+| **Preprocessing** | Type detection, imputation, one-hot or label encoding, scaling. Saved with the model, so callers pass raw frames |
+| **Tuning** | Optuna TPE over XGBoost hyperparameters. You choose the metric (`roc_auc`, `f1_score`, `log_loss`, `rmse`, …) |
+| **Validation** | Random stratified holdout with inner-split tuning, or walk-forward (expanding window, `gap` embargo, per-fold refit) plus an out-of-time holdout |
 | **Explainability** | SHAP TreeExplainer: global mean \|SHAP\| and per-row breakdowns, summary and waterfall plots |
-| **Governance** | Markdown model cards (data, validation strategy, holdout and per-fold metrics, top features, limitations), dataset diagnostics, bias analysis helpers |
+| **Governance** | Markdown model cards, dataset diagnostics, bias-analysis helpers |
 | **Domain templates** | Finance (credit scoring, fraud), plus retail, manufacturing, healthcare and logistics presets |
 | **Forecasting** | `autoxgb forecast`: lag, rolling, seasonal and holiday features for single-series forecasting |
 | **Interfaces** | CLI · Python API · scikit-learn estimators · MCP server · Studio web UI |
-| **Integrations** | MLflow pyfunc + metrics, ONNX export, Jupyter, OpenAI Agents SDK, LangChain |
+| **Integrations** | MLflow pyfunc and metrics, ONNX export, Jupyter, OpenAI Agents SDK, LangChain |
 
 ## MCP server
 
@@ -113,18 +182,31 @@ nothing here is credit, trading or investment advice.
 It is built on the official MCP Python SDK and supports stdio and streamable
 HTTP.
 
+**Claude Code**
+
 ```bash
-# Claude Code
-claude mcp add autoxgb -- uvx --from git+https://github.com/esploro-group/autoxgb autoxgb mcp
+claude mcp add autoxgb -e AUTOXGB_HOME="$HOME/.autoxgb" -- \
+  uvx --from git+https://github.com/esploro-group/autoxgb autoxgb mcp
 ```
 
-```jsonc
-// Claude Desktop (claude_desktop_config.json), Cursor (.cursor/mcp.json)
-{ "mcpServers": { "autoxgb": {
-    "command": "uvx",
-    "args": ["--from", "git+https://github.com/esploro-group/autoxgb", "autoxgb", "mcp"],
-    "env": { "AUTOXGB_HOME": "/path/to/workspace", "AUTOXGB_ALLOWED_DIRS": "/path/to/data" } } } }
+**Claude Desktop**: add this to `claude_desktop_config.json`
+(macOS: `~/Library/Application Support/Claude/`, Windows: `%APPDATA%\Claude\`)
+and restart the app. Cursor uses the same block in `.cursor/mcp.json`.
+
+```json
+{
+  "mcpServers": {
+    "autoxgb": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/esploro-group/autoxgb", "autoxgb", "mcp"],
+      "env": { "AUTOXGB_HOME": "/path/to/workspace", "AUTOXGB_ALLOWED_DIRS": "/path/to/data" }
+    }
+  }
+}
 ```
+
+Once `autoxgboost` is on PyPI, `uvx autoxgboost mcp` replaces the `--from git+…`
+form.
 
 | Tool | |
 | --- | --- |
@@ -139,10 +221,10 @@ claude mcp add autoxgb -- uvx --from git+https://github.com/esploro-group/autoxg
 
 <p align="center"><img src="docs/assets/screenshots/mcp-session.png" alt="A real MCP client session: profile, train, poll the job, explain, model card" width="560"></p>
 
-Training is asynchronous. `train_model` returns a job id, and `get_job` reports
-`trial 3/10, best roc_auc 0.5415`. Configs for VS Code and HTTP, the safety
-model (workspace, allowlist) and registry metadata are in
-[docs/mcp.md](docs/mcp.md) and [`mcp/server.json`](mcp/server.json).
+Training is asynchronous: `train_model` returns a job id, and `get_job`
+reports progress such as `trial 3/10, best roc_auc 0.5415`. Configs for VS Code
+and HTTP, the safety model (workspace, allowlist) and the registry metadata
+are in [docs/mcp.md](docs/mcp.md) and [`mcp/server.json`](mcp/server.json).
 
 ## Integrations
 
@@ -160,8 +242,9 @@ Details: [docs/integrations.md](docs/integrations.md).
 ## Studio
 
 A local web UI over the same engine. Upload a CSV, pick a target and a time
-column, and watch the Optuna trials. Then read the fold table, SHAP and the
-model card.
+column, and watch the Optuna trials. Then read the fold table, SHAP values and
+the model card. Saved models can be activated, downloaded and test-scored from
+JSON rows.
 
 ```bash
 uv run autoxgb serve --port 8000                                   # API, binds 127.0.0.1
@@ -209,15 +292,15 @@ See [docs/architecture.md](docs/architecture.md).
 - [Integrations](docs/integrations.md)
 - [Studio guide](docs/studio-guide.md)
 - [Architecture](docs/architecture.md)
+- [Examples](examples/README.md)
 - [Roadmap](docs/roadmap.md)
 - [Changelog](CHANGELOG.md)
 
 ## Contributing and security
 
 Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup,
-tests (`OMP_NUM_THREADS=1 uv run pytest`), lint (`uv run ruff check src tests`)
-and the ground rules for finance-facing code: no look-ahead, no invented
-numbers, no advice framing. This project follows the
+tests and lint, and for the ground rules for finance-facing code: no
+look-ahead, no invented numbers, no advice framing. This project follows the
 [Code of Conduct](CODE_OF_CONDUCT.md).
 
 Please report vulnerabilities privately to **hello@esploro.group**, not in
@@ -237,4 +320,3 @@ AutoXGBoost is one of a set of open tools for finance teams from [Esploro](https
 | [sigc](https://github.com/esploro-group/sigc) | The quant's compiler: write an alpha idea in a small signal language, then backtest it and run it in production on the same Rust runtime |
 | [closegate](https://github.com/esploro-group/closegate) | The policy chokepoint for finance AI agents: one gate for every write, with segregation of duties, materiality rules, human sign-off and an append-only audit log |
 | [bondfoundry](https://github.com/esploro-group/bondfoundry) | An AI assistant for the buy-side fixed-income desk: bond pricing and risk, FIX order checks, and policy-gated MCP tools |
-| [eventindex](https://github.com/esploro-group/eventindex) | Event-risk hedging for treasury and risk teams: express timing, regulatory and macro exposures and clear them through a regulated venue |

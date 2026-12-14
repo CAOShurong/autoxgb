@@ -50,9 +50,9 @@ to stderr so it cannot corrupt the protocol stream. The HTTP transport binds to
 
 ## Install
 
-The MCP server ships with the core package. Until AutoXGBoost is on PyPI (see the
-naming note in the README), run it from GitHub with `uvx`, or from a clone with
-`uv run`:
+The MCP server ships with the core package. AutoXGBoost will be published on
+PyPI as `autoxgboost` (then `uvx autoxgboost mcp` works). Until then, run it
+from GitHub with `uvx`, or from a clone with `uv run`:
 
 ```bash
 # from GitHub, no clone needed

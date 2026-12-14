@@ -7,6 +7,8 @@ against this repository.
 | Example | Data | What it shows |
 | --- | --- | --- |
 | [`basic_usage.py`](basic_usage.py) | synthetic (`sklearn.datasets`) | Classification and regression with `AutoXGBTrainer`: save, load, predict |
+| [`credit_scoring.py`](credit_scoring.py) | synthetic loan applications (generated) | `finance_credit_scoring` template, out-of-time validation on application date, log-loss tuning, SHAP reason codes for one applicant, model card |
+| [`fraud_detection.py`](fraud_detection.py) | synthetic card transactions, about 2% fraud (generated) | `finance_fraud_detection` template, walk-forward on transaction time with a `gap`, precision and recall at alert budgets, model card |
 | [`walk_forward_rates.py`](walk_forward_rates.py) | FRED Treasury yields (public domain, downloaded) | Walk-forward tuning with a gap, and an out-of-time holdout, for next-week yield direction |
 | [`notebooks/credit_default_walkthrough.ipynb`](notebooks/credit_default_walkthrough.ipynb) | UCI credit default (CC BY 4.0, downloaded) | Train, SHAP, model card, MLflow pyfunc, ONNX export |
 | [`temporal_quickstart.py`](temporal_quickstart.py) | synthetic daily sales | `TemporalForecaster` with automatic lag and seasonal features |
@@ -17,6 +19,8 @@ against this repository.
 
 ```bash
 uv run python examples/basic_usage.py
+uv run python examples/credit_scoring.py
+uv run python examples/fraud_detection.py
 uv run python examples/walk_forward_rates.py
 uv run --with openai-agents python examples/agents/openai_agents_mcp.py
 uv sync --extra langchain && uv run python examples/agents/langchain_mcp.py credit.csv default

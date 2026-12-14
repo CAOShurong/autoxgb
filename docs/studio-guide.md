@@ -42,6 +42,10 @@ The UI talks to these endpoints, which you can also script against:
 | `POST` | `/api/experiments` | Start training (`dataset_id`, `name`, `target_column`, `task`, `n_trials`, `test_size`, optional `timestamp_column`) |
 | `GET` | `/api/experiments/{id}` | Status, progress message, metrics, config (validation, walk-forward), feature importance |
 | `GET` | `/api/experiments/{id}/model-card` | Model card as Markdown |
+| `GET` | `/api/models` | Saved models (`id`, `experimentName`, `task`, `metrics`, `isActive`, `fileSize`, `createdAt`) |
+| `PATCH` | `/api/models/{id}/active` | Body `{"isActive": true}` marks one model active |
+| `GET` | `/api/models/{id}/download` | The model as a `.pkl` file (a pickle: load only models you trust) |
+| `POST` | `/api/models/{id}/predict` | Body `{"data": [{...raw feature values...}]}`; returns `predictions`, and `classes` and `probabilities` for classifiers |
 
 Interactive docs are at `http://127.0.0.1:8000/docs` while the server runs.
 
@@ -49,4 +53,6 @@ Interactive docs are at `http://127.0.0.1:8000/docs` while the server runs.
 
 - Single user, no authentication, SQLite. It is meant for a workstation, not a shared server.
 - Training runs in the API process. A restart loses running jobs.
-- The Chat, Pipelines and Models views are experimental.
+- The Chat and Pipelines views were removed before the open-source release
+  (they called endpoints that were never implemented). For conversational use,
+  connect an assistant to the [MCP server](mcp.md).
