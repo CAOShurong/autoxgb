@@ -206,3 +206,19 @@ def test_save_model_card(tmp_path):
         content = f.read()
         assert "Save Test Model" in content
         assert "1.0.0" in content  # Version number
+
+
+def test_confusion_counts_render_as_integers_and_sections_are_separated():
+    """Zero counts used to print as 0.0000 and headings ran into the list above."""
+    generator = ModelCardGenerator(model_name="m", task_type="classification")
+    generator.add_performance_metrics(
+        {"precision": 0.0, "roc_auc": 0.73, "true_positives": 0.0, "true_negatives": 2251.0},
+        dataset="holdout",
+    )
+    generator.add_performance_metrics({"roc_auc": 0.68}, dataset="walk-forward")
+    card = generator.generate()
+
+    assert "- **true_positives:** 0\n" in card
+    assert "- **true_negatives:** 2,251" in card
+    assert "- **precision:** 0.0000" in card
+    assert "- **true_negatives:** 2,251\n\n### Walk-forward" in card

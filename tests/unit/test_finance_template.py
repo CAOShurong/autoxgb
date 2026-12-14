@@ -174,3 +174,20 @@ def test_template_report_generation():
     assert template.template_name in report
     assert "Required Features" in report
     assert "Compliance Checks" in report
+
+
+def test_fraud_template_parses_string_timestamps():
+    """CSV input gives transaction_time as strings; time features must still be built."""
+    df = pd.DataFrame(
+        {
+            "transaction_time": ["2026-01-05 23:30:00", "2026-01-10 12:00:00"],
+            "transaction_amount": [120.0, 15.5],
+            "merchant_category": ["online", "grocery"],
+        }
+    )
+    out = FraudDetectionTemplate().engineer_features(df)
+    assert out["hour_of_day"].tolist() == [23, 12]
+    assert out["is_night"].tolist() == [1, 0]
+    assert out["is_weekend"].tolist() == [0, 1]
+    # The original column is left as it was.
+    assert out["transaction_time"].tolist() == df["transaction_time"].tolist()

@@ -300,10 +300,14 @@ class FraudDetectionTemplate(DomainTemplate):
 
         # Time-based features
         if "transaction_time" in df.columns:
-            # Assuming transaction_time is datetime
-            if pd.api.types.is_datetime64_any_dtype(df["transaction_time"]):
-                df["hour_of_day"] = df["transaction_time"].dt.hour
-                df["day_of_week"] = df["transaction_time"].dt.dayofweek
+            # Timestamps read from CSV arrive as strings; parse a copy for the
+            # calendar features and leave the original column untouched.
+            ts = df["transaction_time"]
+            if not pd.api.types.is_datetime64_any_dtype(ts):
+                ts = pd.to_datetime(ts, errors="coerce")
+            if ts.notna().any():
+                df["hour_of_day"] = ts.dt.hour
+                df["day_of_week"] = ts.dt.dayofweek
                 df["is_weekend"] = (df["day_of_week"] >= 5).astype(int)
                 df["is_night"] = ((df["hour_of_day"] < 6) | (df["hour_of_day"] > 22)).astype(
                     int

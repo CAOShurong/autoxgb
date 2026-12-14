@@ -583,6 +583,7 @@ def forecast(
     output_dir.mkdir(parents=True, exist_ok=True)
     forecast_df = pd.DataFrame({
         'step': range(1, forecast_steps + 1),
+        timestamp_col: pd.to_datetime(forecast['timestamps']),
         'forecast': forecast['point_forecast'],
         'lower_bound': forecast['lower_bound'],
         'upper_bound': forecast['upper_bound'],

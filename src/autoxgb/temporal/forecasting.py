@@ -4,6 +4,7 @@ from typing import Dict, List, Optional, Union
 
 import numpy as np
 import pandas as pd
+from pandas.tseries.frequencies import to_offset
 from xgboost import XGBRegressor
 
 from autoxgb.temporal.features import AutoTemporalFeatures
@@ -123,15 +124,7 @@ class TemporalForecaster:
             )
         y = data_engineered.loc[X.index, target_col]
 
-        # Convert object dtypes to numeric (e.g., Python bool to int)
-        for col in X.columns:
-            if X[col].dtype == 'object':
-                # Try to convert to bool then to int
-                try:
-                    X[col] = X[col].astype(bool).astype(int)
-                except Exception:
-                    # If that fails, try direct numeric conversion
-                    X[col] = pd.to_numeric(X[col], errors='coerce').fillna(0)
+        X = self._coerce_numeric(X)
 
         # Fit point forecast model
         self.model_point = XGBRegressor(
@@ -197,56 +190,39 @@ class TemporalForecaster:
         lower_bound = np.zeros(steps)
         upper_bound = np.zeros(steps)
 
-        # Get the last timestamp
-        last_timestamp = pd.to_datetime(last_data[self.timestamp_col_]).max()
-
-        # Generate future timestamps
-        freq_map = {
-            'D': 'D', 'H': 'h', 'T': 'min', 'M': 'MS', 'W': 'W', 'Q': 'QS', 'Y': 'YS'
-        }
-        pandas_freq = freq_map.get(self.frequency, self.frequency)
-        future_timestamps = pd.date_range(
-            start=last_timestamp + pd.Timedelta(1, unit=pandas_freq[0].lower() if pandas_freq else 'D'),
-            periods=steps,
-            freq=pandas_freq
-        )
-
-        # Recursive forecasting loop
         working_data = last_data.copy()
+        working_data[self.timestamp_col_] = pd.to_datetime(working_data[self.timestamp_col_])
+        working_data = working_data.sort_values(self.timestamp_col_).reset_index(drop=True)
+        future_timestamps = self._future_timestamps(working_data[self.timestamp_col_], steps)
 
+        # Recursive forecasting: append the next timestamp with an unknown
+        # target, build its features with the same transform used in fit()
+        # (so training and prediction features cannot drift apart), predict,
+        # then feed the prediction back in as history for the next step.
         for i, future_ts in enumerate(future_timestamps):
-            # Generate features for the current step
-            features = self._generate_single_step_features(
-                working_data,
-                future_ts,
-                exog_future.iloc[i] if exog_future is not None and i < len(exog_future) else None
-            )
-
-            if features is not None:
-                # Make predictions
-                features_array = features.values.reshape(1, -1)
-                point_forecast[i] = self.model_point.predict(features_array)[0]
-                lower_bound[i] = self.model_lower.predict(features_array)[0]
-                upper_bound[i] = self.model_upper.predict(features_array)[0]
-            else:
-                # Fallback: use last known value
-                point_forecast[i] = working_data[self.target_col_].iloc[-1]
-                lower_bound[i] = point_forecast[i] * 0.9
-                upper_bound[i] = point_forecast[i] * 1.1
-
-            # Add predicted value to working data for next iteration
             new_row = pd.DataFrame({
                 self.timestamp_col_: [future_ts],
-                self.target_col_: [point_forecast[i]]
+                self.target_col_: [np.nan],
             })
-
-            # Add exogenous values if available
             if exog_future is not None and i < len(exog_future):
                 for col in self.exog_cols_:
                     if col in exog_future.columns:
                         new_row[col] = exog_future.iloc[i][col]
-
             working_data = pd.concat([working_data, new_row], ignore_index=True)
+
+            engineered = self.temporal_features.transform(working_data)
+            features = self._coerce_numeric(engineered[self.feature_cols_].iloc[[-1]])
+            features = features.astype(float)
+
+            point = float(self.model_point.predict(features)[0])
+            lower = float(self.model_lower.predict(features)[0])
+            upper = float(self.model_upper.predict(features)[0])
+            # Quantile models are fitted independently and can cross.
+            point_forecast[i] = point
+            lower_bound[i] = min(lower, upper, point)
+            upper_bound[i] = max(lower, upper, point)
+
+            working_data.loc[working_data.index[-1], self.target_col_] = point
 
         if return_intervals:
             return {
@@ -258,142 +234,36 @@ class TemporalForecaster:
         else:
             return point_forecast
 
-    def _generate_single_step_features(
-        self,
-        data: pd.DataFrame,
-        target_timestamp: pd.Timestamp,
-        exog_values: Optional[pd.Series] = None,
-    ) -> Optional[pd.Series]:
-        """Generate features for a single forecast step.
+    def _future_timestamps(self, history: pd.Series, steps: int) -> pd.DatetimeIndex:
+        """Timestamps for the next `steps` periods, following the data's own spacing.
 
-        Args:
-            data: Historical data including any already predicted values
-            target_timestamp: Timestamp to forecast for
-            exog_values: Exogenous variable values for this step
-
-        Returns:
-            Series of feature values or None if unable to generate
+        The frequency is inferred from the most recent observations (so weekly
+        data dated on Fridays stays on Fridays); `self.frequency` is the fallback.
         """
-        try:
-            features = {}
+        freq_map = {
+            'D': 'D', 'H': 'h', 'T': 'min', 'M': 'MS', 'W': 'W', 'Q': 'QS', 'Y': 'YS'
+        }
+        inferred = None
+        if len(history) >= 3:
+            try:
+                inferred = pd.infer_freq(pd.DatetimeIndex(history.iloc[-10:]))
+            except (TypeError, ValueError):
+                inferred = None
+        offset = to_offset(inferred or freq_map.get(self.frequency, self.frequency))
+        last_timestamp = history.max()
+        return pd.date_range(start=last_timestamp + offset, periods=steps, freq=offset)
 
-            # Ensure timestamp column is datetime
-            data = data.copy()
-            data[self.timestamp_col_] = pd.to_datetime(data[self.timestamp_col_])
-
-            # Get target series
-            target_series = data[self.target_col_].values
-
-            # Generate lag features
-            for col in self.feature_cols_:
-                if col.startswith(f'{self.target_col_}_lag_'):
-                    try:
-                        lag = int(col.split('_lag_')[1])
-                        if lag <= len(target_series):
-                            features[col] = target_series[-lag]
-                        else:
-                            features[col] = np.nan
-                    except (ValueError, IndexError):
-                        features[col] = np.nan
-
-                elif col.startswith(f'{self.target_col_}_rolling_'):
-                    # Parse rolling feature: target_rolling_mean_7, target_rolling_std_14, etc.
-                    try:
-                        parts = col.split('_rolling_')[1].split('_')
-                        stat = parts[0]  # mean, std, min, max
-                        window = int(parts[1])
-
-                        if window <= len(target_series):
-                            window_data = target_series[-window:]
-                            if stat == 'mean':
-                                features[col] = np.mean(window_data)
-                            elif stat == 'std':
-                                features[col] = np.std(window_data)
-                            elif stat == 'min':
-                                features[col] = np.min(window_data)
-                            elif stat == 'max':
-                                features[col] = np.max(window_data)
-                            else:
-                                features[col] = np.nan
-                        else:
-                            features[col] = np.nan
-                    except (ValueError, IndexError):
-                        features[col] = np.nan
-
-                elif col.startswith(f'{self.target_col_}_ewm_'):
-                    # Exponential weighted mean
-                    try:
-                        span = int(col.split('_ewm_')[1])
-                        features[col] = pd.Series(target_series).ewm(span=span).mean().iloc[-1]
-                    except (ValueError, IndexError):
-                        features[col] = np.nan
-
-                # Calendar features
-                elif col == 'day_of_week':
-                    features[col] = target_timestamp.dayofweek
-                elif col == 'day_of_month':
-                    features[col] = target_timestamp.day
-                elif col == 'day_of_year':
-                    features[col] = target_timestamp.dayofyear
-                elif col == 'week_of_year':
-                    features[col] = target_timestamp.isocalendar()[1]
-                elif col == 'month':
-                    features[col] = target_timestamp.month
-                elif col == 'quarter':
-                    features[col] = target_timestamp.quarter
-                elif col == 'year':
-                    features[col] = target_timestamp.year
-                elif col == 'is_weekend':
-                    features[col] = 1 if target_timestamp.dayofweek >= 5 else 0
-                elif col == 'is_month_start':
-                    features[col] = 1 if target_timestamp.is_month_start else 0
-                elif col == 'is_month_end':
-                    features[col] = 1 if target_timestamp.is_month_end else 0
-                elif col == 'is_quarter_start':
-                    features[col] = 1 if target_timestamp.is_quarter_start else 0
-                elif col == 'is_quarter_end':
-                    features[col] = 1 if target_timestamp.is_quarter_end else 0
-
-                # Cyclical features
-                elif col == 'day_sin':
-                    features[col] = np.sin(2 * np.pi * target_timestamp.dayofweek / 7)
-                elif col == 'day_cos':
-                    features[col] = np.cos(2 * np.pi * target_timestamp.dayofweek / 7)
-                elif col == 'month_sin':
-                    features[col] = np.sin(2 * np.pi * target_timestamp.month / 12)
-                elif col == 'month_cos':
-                    features[col] = np.cos(2 * np.pi * target_timestamp.month / 12)
-                elif col == 'hour_sin':
-                    features[col] = np.sin(2 * np.pi * target_timestamp.hour / 24)
-                elif col == 'hour_cos':
-                    features[col] = np.cos(2 * np.pi * target_timestamp.hour / 24)
-
-                # Holiday features
-                elif col == 'is_holiday':
-                    # Simple holiday detection (would need holiday calendar)
-                    features[col] = 0
-
-                # Exogenous variables
-                elif exog_values is not None and col in exog_values.index:
-                    features[col] = exog_values[col]
-
-                else:
-                    # Unknown feature - try to get from data or set to 0
-                    if col in data.columns:
-                        features[col] = data[col].iloc[-1] if len(data) > 0 else 0
-                    else:
-                        features[col] = 0
-
-            # Create ordered series matching feature_cols_
-            feature_series = pd.Series(features)[self.feature_cols_]
-
-            # Fill any remaining NaN with 0
-            feature_series = feature_series.fillna(0)
-
-            return feature_series
-
-        except Exception:
-            return None
+    @staticmethod
+    def _coerce_numeric(X: pd.DataFrame) -> pd.DataFrame:
+        """Convert object columns (e.g. Python bools from holiday flags) to numbers."""
+        X = X.copy()
+        for col in X.columns:
+            if X[col].dtype == 'object':
+                try:
+                    X[col] = X[col].astype(bool).astype(int)
+                except Exception:
+                    X[col] = pd.to_numeric(X[col], errors='coerce').fillna(0)
+        return X
 
     def predict_proba(
         self,

@@ -10,6 +10,11 @@ from typing import Any, Dict, List, Optional, Union
 
 
 
+# Confusion-matrix cells are counts; never print them as 0.0000.
+_COUNT_METRICS = frozenset(
+    {"true_negatives", "false_positives", "false_negatives", "true_positives"}
+)
+
 class ModelCardGenerator:
     """Generate model cards with comprehensive model documentation.
 
@@ -316,12 +321,14 @@ class ModelCardGenerator:
                 title += " Set"
             sections.append(f"### {title}\n")
             for metric, value in metrics.items():
-                if isinstance(value, float) and value.is_integer() and abs(value) >= 1:
+                is_count = metric in _COUNT_METRICS or metric.endswith("_count")
+                if isinstance(value, float) and value.is_integer() and (is_count or abs(value) >= 1):
                     sections.append(f"- **{metric}:** {int(value):,}")
                 elif isinstance(value, float):
                     sections.append(f"- **{metric}:** {value:.4f}")
                 else:
                     sections.append(f"- **{metric}:** {value}")
+            sections.append("")  # blank line so the next heading renders
 
         return "\n".join(sections)
 

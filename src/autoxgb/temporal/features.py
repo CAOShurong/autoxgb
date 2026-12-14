@@ -17,7 +17,7 @@ class AutoTemporalFeatures:
     Combines multiple temporal feature engineering techniques:
     - Lag features (with automatic selection)
     - Rolling statistics (mean, std, min, max)
-    - Seasonal decomposition (trend, seasonal, residual)
+    - Seasonality detection (period used for lag selection)
     - Calendar features (day, month, quarter, etc.)
     - Cyclical encoding (sin/cos)
     - Holiday features
@@ -201,41 +201,28 @@ class AutoTemporalFeatures:
         for lag in self.selected_lags_:
             df[f"{self.target_col}_lag_{lag}"] = df[self.target_col].shift(lag)
 
-        # 2. Rolling statistics
-        for window in self.rolling_windows:
-            df[f"{self.target_col}_rolling_mean_{window}"] = (
-                df[self.target_col].rolling(window=window, min_periods=1).mean()
-            )
-            df[f"{self.target_col}_rolling_std_{window}"] = (
-                df[self.target_col].rolling(window=window, min_periods=1).std()
-            )
-            df[f"{self.target_col}_rolling_min_{window}"] = (
-                df[self.target_col].rolling(window=window, min_periods=1).min()
-            )
-            df[f"{self.target_col}_rolling_max_{window}"] = (
-                df[self.target_col].rolling(window=window, min_periods=1).max()
-            )
+        # Every target-derived feature on row t uses values up to t-1 only.
+        # Without the shift, rolling stats and EMAs include y_t itself, which
+        # leaks the target into its own features.
+        past = df[self.target_col].shift(1)
 
-        # 3. Exponential moving averages
+        # 2. Rolling statistics over the previous `window` observations
+        for window in self.rolling_windows:
+            rolling = past.rolling(window=window, min_periods=1)
+            df[f"{self.target_col}_rolling_mean_{window}"] = rolling.mean()
+            df[f"{self.target_col}_rolling_std_{window}"] = rolling.std()
+            df[f"{self.target_col}_rolling_min_{window}"] = rolling.min()
+            df[f"{self.target_col}_rolling_max_{window}"] = rolling.max()
+
+        # 3. Exponential moving averages of past values
         for span in [7, 14, 30]:
             if span <= len(df):
-                df[f"{self.target_col}_ema_{span}"] = (
-                    df[self.target_col].ewm(span=span, adjust=False).mean()
-                )
+                df[f"{self.target_col}_ema_{span}"] = past.ewm(span=span, adjust=False).mean()
 
-        # 4. Decomposition features (if available)
-        if self.decomposer is not None:
-            try:
-                components = self.decomposer.decompose(
-                    df[self.target_col],
-                    period=self.detected_period_,
-                )
-                df[f"{self.target_col}_trend"] = components["trend"]
-                df[f"{self.target_col}_seasonal"] = components["seasonal"]
-                df[f"{self.target_col}_residual"] = components["residual"]
-            except Exception:
-                # Decomposition failed (e.g., not enough data)
-                pass
+        # 4. Seasonal decomposition is NOT used as a feature: STL is two-sided
+        # (each component depends on later observations) and
+        # trend + seasonal + residual reconstructs y_t exactly. The decomposer
+        # is still used by analyze() to report trend and seasonal strength.
 
         # 5. Calendar features
         df = self._add_calendar_features(df)
@@ -345,14 +332,6 @@ class AutoTemporalFeatures:
         # EMA features
         for span in [7, 14, 30]:
             feature_names.append(f"{self.target_col}_ema_{span}")
-
-        # Decomposition features
-        if self.decomposer is not None:
-            feature_names.extend([
-                f"{self.target_col}_trend",
-                f"{self.target_col}_seasonal",
-                f"{self.target_col}_residual",
-            ])
 
         # Calendar features
         feature_names.extend([

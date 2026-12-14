@@ -527,3 +527,56 @@ class TestTemporalForecaster:
         # Note: Current implementation returns zeros
         # This test will need update when implemented
         assert samples.shape == (100, 7)
+
+
+class TestNoLookAhead:
+    """Regression tests: target-derived features must use past values only, and
+    prediction must build features exactly as training did."""
+
+    @staticmethod
+    def _weekly_series(n=260, seed=3):
+        rng = np.random.default_rng(seed)
+        dates = pd.date_range("2020-01-03", periods=n, freq="W-FRI")
+        y = 3 + np.cumsum(rng.normal(0, 0.05, n)) + 0.2 * np.sin(np.arange(n) * 2 * np.pi / 52)
+        return pd.DataFrame({"date": dates.strftime("%Y-%m-%d"), "y": y})
+
+    def test_features_on_row_t_do_not_depend_on_y_t(self):
+        from autoxgb.temporal.features import AutoTemporalFeatures
+
+        df = self._weekly_series()
+        fe = AutoTemporalFeatures(timestamp_col="date", target_col="y", frequency="W")
+        fe.fit(df)
+        cols = [c for c in fe.get_feature_names() if c.startswith("y_")]
+        assert cols and not any(c.endswith(("_trend", "_seasonal", "_residual")) for c in cols)
+
+        bumped = df.copy()
+        bumped.loc[bumped.index[-1], "y"] += 100.0
+        a = fe.transform(df)[cols].iloc[-1]
+        b = fe.transform(bumped)[cols].iloc[-1]
+        pd.testing.assert_series_equal(a, b)
+
+    def test_prediction_uses_the_training_feature_transform(self):
+        df = self._weekly_series()
+        f = TemporalForecaster(horizon=1, frequency="W", n_estimators=50)
+        f.fit(df, timestamp_col="date", target_col="y")
+
+        # One step ahead from all-but-the-last row must equal the model's output
+        # on the training-time features of the last row.
+        engineered = f.temporal_features.transform(df)
+        X_last = f._coerce_numeric(engineered[f.feature_cols_].iloc[[-1]]).astype(float)
+        expected = f.model_point.predict(X_last)[0]
+        got = f.predict(1, last_data=df.iloc[:-1])[0]
+        assert got == pytest.approx(expected, rel=1e-6)
+
+    def test_intervals_contain_point_and_dates_follow_the_data(self):
+        df = self._weekly_series()
+        f = TemporalForecaster(horizon=4, frequency="W", n_estimators=50)
+        f.fit(df, timestamp_col="date", target_col="y")
+        r = f.predict(4, return_intervals=True)
+        assert np.all(r["lower_bound"] <= r["point_forecast"])
+        assert np.all(r["point_forecast"] <= r["upper_bound"])
+        ts = pd.DatetimeIndex(r["timestamps"])
+        assert ts[0] == pd.Timestamp(df["date"].iloc[-1]) + pd.Timedelta(weeks=1)
+        assert all(t.dayofweek == 4 for t in ts)  # Fridays, like the input
+        # A smooth weekly series: the first step stays near the last observation.
+        assert abs(r["point_forecast"][0] - df["y"].iloc[-1]) < 0.5
