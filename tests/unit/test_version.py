@@ -9,7 +9,7 @@ def test_version():
     assert isinstance(autoxgb.__version__, str)
     from importlib.metadata import version
 
-    assert autoxgb.__version__ == version("autoxgb")
+    assert autoxgb.__version__ == version("autoxgboost")
 
 
 def test_imports():

@@ -83,7 +83,7 @@ wheels = [
 ]
 
 [[package]]
-name = "autoxgb"
+name = "autoxgboost"
 version = "0.5.0"
 source = { editable = "." }
 dependencies = [

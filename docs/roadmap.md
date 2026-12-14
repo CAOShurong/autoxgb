@@ -4,9 +4,12 @@ This is a list of directions, not commitments. Issues and pull requests are welc
 
 ## Near term
 
-- Publish to PyPI under a distinct name. `autoxgb` is taken by an unrelated
-  package; the candidate is `autoxgboost`. Then list the MCP server in the
-  official MCP registry (`mcp/server.json` is ready).
+- Publish to PyPI as `autoxgboost` (packaging and the trusted-publishing
+  release workflow are in place), then list the MCP server in the official MCP
+  registry (`mcp/server.json` is ready).
+- Next major version: consider renaming the import package so it cannot
+  collide with the unrelated `autoxgb` distribution on PyPI, which also
+  installs a top-level `autoxgb` package.
 - Entity-grouped walk-forward for panel data (many loans or cards over time).
 - Purged/embargoed k-fold for overlapping labels, alongside the current expanding window.
 - Probability calibration (isotonic or Platt) with a reliability plot in the model card.
@@ -14,7 +17,8 @@ This is a list of directions, not commitments. Issues and pull requests are welc
 
 ## Studio
 
-- Fix the TypeScript errors in the Chat, Pipelines and Models views, and add UI tests.
+- Add UI tests (the build already type-checks with `vue-tsc`).
+- A pipelines view, once the API can create and run pipelines.
 - Persist training jobs across API restarts.
 - Optional authentication for non-local deployments.
 
