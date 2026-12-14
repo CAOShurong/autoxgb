@@ -36,26 +36,53 @@ import threading
 from autoxgb import AutoXGBTrainer
 from autoxgb.assistant import ConversationalAssistant, SuggestionsEngine
 from autoxgb.pipelines import PipelineEngine, PipelineTemplates
+from autoxgb.api.security import (
+    ALLOWED_HOSTS_ENV,
+    CORS_ORIGINS_ENV,
+    DEFAULT_CORS_ORIGINS,
+    LocalOriginGuard,
+    allowed_hosts_from_env,
+    cors_origins_from_env,
+    is_loopback_host,
+    validate_origins,
+)
 
 
-def create_app(data_dir: str = "./data", cors_origins: Optional[List[str]] = None) -> FastAPI:
-    """Create and configure the FastAPI application."""
+def create_app(
+    data_dir: str = "./data",
+    cors_origins: Optional[List[str]] = None,
+    allowed_hosts: Optional[List[str]] = None,
+) -> FastAPI:
+    """Create and configure the FastAPI application.
+
+    Args:
+        data_dir: Where datasets, models and the SQLite database are stored.
+        cors_origins: Browser origins allowed to call the API, for example
+            ``["http://localhost:3000"]``. Defaults to the Studio's Vite dev server
+            (``DEFAULT_CORS_ORIGINS``). A wildcard is refused. Requests from any other
+            origin get ``403``; requests without an ``Origin`` header are unaffected.
+        allowed_hosts: Host names accepted in the ``Host`` header (DNS-rebinding
+            protection). ``None`` disables the check. ``get_app()`` passes the
+            loopback names unless ``AUTOXGB_ALLOWED_HOSTS`` says otherwise.
+    """
 
     app = FastAPI(
         title="AutoXGBoost API", description="ML API for AutoXGBoost Studio", version="1.0.0"
     )
 
-    # CORS configuration
-    if cors_origins is None:
-        cors_origins = ["*"]
-
+    # Cross-origin policy. The API has no authentication, so only the Studio's own
+    # origins may call it from a browser (see autoxgb/api/security.py).
+    origins = validate_origins(DEFAULT_CORS_ORIGINS if cors_origins is None else cors_origins)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=cors_origins,
-        allow_credentials=True,
-        allow_methods=["*"],
+        allow_origins=origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PATCH", "DELETE"],
         allow_headers=["*"],
     )
+    # Added last, so it runs first: refuse other origins and foreign Host headers
+    # before CORS handling or any route.
+    app.add_middleware(LocalOriginGuard, allowed_origins=origins, allowed_hosts=allowed_hosts)
 
     # Storage paths
     data_path = Path(data_dir)
@@ -1104,8 +1131,17 @@ def create_app(data_dir: str = "./data", cors_origins: Optional[List[str]] = Non
 
 
 def get_app() -> FastAPI:
-    """App factory used by ``autoxgb serve`` (reads ``AUTOXGB_DATA_DIR``)."""
-    return create_app(data_dir=os.environ.get("AUTOXGB_DATA_DIR", "./data"))
+    """App factory used by ``autoxgb serve``.
+
+    Reads ``AUTOXGB_DATA_DIR``, ``AUTOXGB_CORS_ORIGINS`` (comma-separated origins;
+    default ``DEFAULT_CORS_ORIGINS``) and ``AUTOXGB_ALLOWED_HOSTS`` (comma-separated
+    host names; default loopback only; ``*`` disables the Host check).
+    """
+    return create_app(
+        data_dir=os.environ.get("AUTOXGB_DATA_DIR", "./data"),
+        cors_origins=cors_origins_from_env(),
+        allowed_hosts=allowed_hosts_from_env(),
+    )
 
 
 def __getattr__(name: str):
@@ -1117,12 +1153,25 @@ def __getattr__(name: str):
 
 
 def run_server(
-    host: str = "127.0.0.1", port: int = 8000, reload: bool = False, data_dir: str = "./data"
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    reload: bool = False,
+    data_dir: str = "./data",
+    cors_origins: Optional[List[str]] = None,
 ):
-    """Run the API server."""
+    """Run the API server.
+
+    ``cors_origins`` replaces the default origin allow-list. When ``host`` is not a
+    loopback address and ``AUTOXGB_ALLOWED_HOSTS`` is unset, the Host check is
+    turned off, since clients will use the machine's own name or address.
+    """
     import uvicorn
 
     os.environ["AUTOXGB_DATA_DIR"] = str(data_dir)
+    if cors_origins:
+        os.environ[CORS_ORIGINS_ENV] = ",".join(validate_origins(cors_origins))
+    if not is_loopback_host(host) and ALLOWED_HOSTS_ENV not in os.environ:
+        os.environ[ALLOWED_HOSTS_ENV] = "*"
     uvicorn.run(
         "autoxgb.api.server:get_app",
         factory=True,

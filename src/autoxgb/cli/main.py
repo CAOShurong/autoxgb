@@ -1,7 +1,7 @@
 """Main CLI application for AutoXGBoost."""
 
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 import typer
 from rich.console import Console
@@ -458,16 +458,28 @@ def serve(
     data_dir: Path = typer.Option(
         Path("./data"), "--data-dir", "-d", help="Directory for data storage"
     ),
+    cors_origin: Optional[List[str]] = typer.Option(
+        None,
+        "--cors-origin",
+        help=(
+            "Browser origin allowed to call the API, e.g. http://localhost:5173. Repeat for "
+            "several. Replaces the default (http://localhost:3000, http://127.0.0.1:3000). "
+            "Also read from AUTOXGB_CORS_ORIGINS (comma-separated)."
+        ),
+    ),
 ) -> None:
     """
     Start the AutoXGBoost API server for Studio UI.
 
     This server provides ML operations (training, prediction, analysis)
-    for the Studio frontend.
+    for the Studio frontend. It has no authentication, so it binds to
+    127.0.0.1 and refuses browser requests from origins other than the
+    Studio's (see --cors-origin).
 
     Example:
         autoxgb serve --port 8000
         autoxgb serve --port 3001 --reload
+        autoxgb serve --cors-origin http://localhost:5173
     """
     console.print(
         Panel.fit(
@@ -480,6 +492,8 @@ def serve(
     console.print(f"[green]✓[/green] Port: {port}")
     console.print(f"[green]✓[/green] Data directory: {data_dir}")
     console.print(f"[green]✓[/green] Auto-reload: {reload}")
+    if cors_origin:
+        console.print(f"[green]✓[/green] Allowed browser origins: {', '.join(cors_origin)}")
 
     # Create data directory
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -491,7 +505,13 @@ def serve(
     try:
         from autoxgb.api.server import run_server
 
-        run_server(host=host, port=port, reload=reload, data_dir=str(data_dir))
+        run_server(
+            host=host,
+            port=port,
+            reload=reload,
+            data_dir=str(data_dir),
+            cors_origins=cors_origin or None,
+        )
     except ImportError as e:
         console.print(f"\n[red]✗[/red] Missing dependencies: {e}")
         console.print("[dim]Install with: pip install fastapi uvicorn[standard][/dim]")

@@ -84,6 +84,9 @@ Starts the Studio API. Options:
 - `--host` (default `127.0.0.1`; pass `0.0.0.0` to expose it)
 - `--data-dir`, `-d` (default `data`): holds the SQLite database, uploaded datasets and models
 - `--reload`
+- `--cors-origin URL` (repeatable): a browser origin allowed to call the API. Replaces the
+  default, `http://localhost:3000` and `http://127.0.0.1:3000` (the Studio dev server).
+  Requests from other origins get `403`; a wildcard is refused.
 
 The API has no authentication. See [studio-guide.md](studio-guide.md) and
 [SECURITY.md](../SECURITY.md).
@@ -108,5 +111,7 @@ Runs the MCP server. Options:
 | `AUTOXGB_ALLOWED_DIRS` | `mcp` | `os.pathsep`-separated directories the MCP tools may read data from |
 | `AUTOXGB_MCP_WORKERS` | `mcp` | Concurrent training jobs (default 1) |
 | `AUTOXGB_DATA_DIR` | `serve` | Set from `--data-dir`; the Studio API's storage root |
+| `AUTOXGB_CORS_ORIGINS` | `serve` | Comma-separated browser origins allowed to call the Studio API (set by `--cors-origin`) |
+| `AUTOXGB_ALLOWED_HOSTS` | `serve` | Comma-separated `Host` names the Studio API accepts; default loopback only when bound to loopback; `*` disables the check |
 | `AUTOXGB_CACHE` | `autoxgb.datasets` | Download cache (default `~/.cache/autoxgb`) |
 | `OMP_NUM_THREADS` | XGBoost | Cap OpenMP threads on shared machines |

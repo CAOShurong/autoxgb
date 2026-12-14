@@ -52,6 +52,14 @@ Interactive docs are at `http://127.0.0.1:8000/docs` while the server runs.
 ## Limits
 
 - Single user, no authentication, SQLite. It is meant for a workstation, not a shared server.
+- Browser requests are accepted only from the Studio's origins (`http://localhost:3000`,
+  `http://127.0.0.1:3000`) and from the API's own origin; other sites get `403`. If you
+  serve the UI from somewhere else, allow it explicitly with
+  `autoxgb serve --cors-origin http://localhost:5173` (repeatable) or
+  `AUTOXGB_CORS_ORIGINS=origin1,origin2`. Wildcards are refused.
+- On loopback (the default `--host 127.0.0.1`) the API also rejects requests whose `Host`
+  header is not `localhost`, `127.0.0.1` or `::1`, to block DNS rebinding. Set
+  `AUTOXGB_ALLOWED_HOSTS` (comma-separated, or `*` to disable) if you need other names.
 - Training runs in the API process. A restart loses running jobs.
 - The Chat and Pipelines views were removed before the open-source release
   (they called endpoints that were never implemented). For conversational use,

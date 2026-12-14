@@ -38,6 +38,18 @@ package and the command stay `autoxgb`.
 - `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue and pull request templates, Dependabot for
   Actions and npm, and screenshots.
 
+### Security
+- **The Studio API accepted cross-site requests from any web page** (#11). It sent
+  `Access-Control-Allow-Origin: *` with credentials allowed, so any site open in the
+  user's browser could list, download, upload and delete Studio data while `autoxgb serve`
+  was running. The API now refuses (403) browser requests whose `Origin` is not the
+  Studio's (`http://localhost:3000`, `http://127.0.0.1:3000`) or the API's own, including
+  form posts and WebSocket handshakes that CORS alone does not stop, and no longer allows
+  credentials. When bound to loopback (the default) it also rejects `Host` headers other
+  than `localhost`, `127.0.0.1` and `::1`, which blocks DNS rebinding. Use
+  `autoxgb serve --cors-origin URL` (repeatable) or `AUTOXGB_CORS_ORIGINS` to allow another
+  origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
+
 ### Fixed
 - **Random-holdout mode tuned on the holdout it reported.** Optuna selected
   hyperparameters on the same 20% holdout whose metrics were then shown, which biases them
