@@ -231,3 +231,47 @@ def test_duration_preserves_windows(mode, expanding):
 def test_duration_requires_sorted_timestamps(groups):
     with pytest.raises(ValueError, match="timestamp"):
         list(TimeSeriesSplitter(gap="1D").split(np.arange(12), groups=groups))
+
+
+@pytest.mark.parametrize("mode", ["row", "period"])
+@pytest.mark.parametrize(
+    "n,k,horizon,embargo", [(20, 4, 2, 1), (31, 5, 3, 2), (13, 3, 0, 0), (15, 3, 1, 0)]
+)
+def test_purged_closed_intervals_and_complete_coverage(mode, n, k, horizon, embargo):
+    from autoxgb.validation import PurgedKFold
+
+    periods = np.arange(n)
+    units = np.repeat(periods, 1 + periods % 3) if mode == "period" else periods
+    times = pd.bdate_range("2026-01-01", periods=n).to_numpy()[units]
+    cv = PurgedKFold(n_splits=k, label_horizon=horizon, embargo=embargo, split_by=mode)
+    folds = list(cv.split(units, groups=times if mode == "period" else None))
+    assert len(folds) == cv.get_n_splits() == k
+    np.testing.assert_array_equal(np.concatenate([te for _, te in folds]), np.arange(len(units)))
+    for (train, test), block in zip(folds, np.array_split(periods, k), strict=True):
+        np.testing.assert_array_equal(test, np.flatnonzero(np.isin(units, block)))
+        # Compare closed label intervals directly, independent of the splitter's slices.
+        overlaps = (units + horizon >= block[0]) & (units <= block[-1] + horizon)
+        banned = (units > block[-1] + horizon) & (units <= block[-1] + horizon + embargo)
+        np.testing.assert_array_equal(train, np.flatnonzero(~(overlaps | banned)))
+        assert not np.intersect1d(times[train], times[test]).size
+
+
+def test_purged_requires_usable_folds_and_periods():
+    from autoxgb.validation import PurgedKFold
+
+    X = np.arange(12)
+    for params in (
+        {"n_splits": 1},
+        {"n_splits": 13},
+        {"label_horizon": -1},
+        {"embargo": -1},
+        {"label_horizon": 1.5},
+        {"split_by": "month"},
+    ):
+        with pytest.raises(ValueError):
+            list(PurgedKFold(**params).split(X))
+    with pytest.raises(ValueError, match="fold 0"):
+        list(PurgedKFold(n_splits=2, label_horizon=3, embargo=3).split(X))
+    for groups in (None, np.arange(11), X[::-1]):
+        with pytest.raises(ValueError, match="timestamp"):
+            list(PurgedKFold(split_by="period").split(X, groups=groups))

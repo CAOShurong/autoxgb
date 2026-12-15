@@ -14,6 +14,7 @@ from autoxgb.preprocessing.encoder import AutoEncoder
 from autoxgb.training.optimizer import HyperparameterOptimizer
 from autoxgb.validation.evaluator import ModelEvaluator
 from autoxgb.validation.splitter import (
+    PurgedKFold,
     TimeSeriesSplitter,
     duration_train_end,
     exclude_test_entities,
@@ -55,11 +56,10 @@ class AutoXGBTrainer:
     """
     Automated XGBoost trainer with preprocessing and optimization.
 
-    With ``time_column`` set, validation is time-ordered end to end: rows are
-    sorted by time, the most recent ``test_size`` fraction becomes an
-    out-of-time holdout, and hyperparameters are tuned with expanding-window
-    walk-forward folds on the earlier data (preprocessing is re-fitted inside
-    every fold, so no statistics from the future leak into the past).
+    With a time column, reserve the most recent test_size fraction as the
+    final holdout. Tuning on earlier data uses expanding walk-forward folds
+    by default. Opt-in purged k-fold can train on both sides of a test block.
+    Preprocessing is re-fitted inside every fold.
 
     Example:
         >>> trainer = AutoXGBTrainer(task='classification')
@@ -83,6 +83,9 @@ class AutoXGBTrainer:
         metric: Optional[str] = None,
         split_by: str = "row",
         entity_column: Optional[str] = None,
+        cv: str = "walk_forward",
+        label_horizon: int = 0,
+        embargo: int = 0,
         **kwargs: Any,
     ) -> None:
         """
@@ -91,12 +94,16 @@ class AutoXGBTrainer:
         Args:
             task: Task type - 'classification', 'regression', 'forecasting', or 'auto'
             n_trials: Number of Optuna optimization trials
-            time_column: Column that orders rows for walk-forward validation. It must
+            time_column: Column that orders rows for time-based validation. It must
                 be present in X unless an explicit validation set is supplied.
             random_seed: Random seed for reproducibility
-            n_splits: Number of expanding-window folds used for walk-forward tuning
+            n_splits: Number of tuning folds
+            cv: "walk_forward" (past only) or "purged_kfold" (can train on later rows)
+            label_horizon: Fixed length of each closed label window in split units
+            embargo: Additional units skipped after the last test label ends
             gap: Rows or observed periods to skip, or an elapsed duration such as
-                "1D" with a time_column. Applies to each fold and the holdout.
+                "1D" with a time_column. Applies to walk-forward folds and the holdout.
+                With purged k-fold the holdout also respects the label horizon.
             metric: Metric to optimise. Classification: 'f1_score' (default),
                 'roc_auc', 'accuracy', 'precision', 'recall', 'log_loss'.
                 Regression: 'rmse' (default), 'mae', 'mse', 'r2_score', 'mape'.
@@ -115,6 +122,9 @@ class AutoXGBTrainer:
         self.gap = gap
         self.split_by = split_by
         self.entity_column = entity_column
+        self.cv = cv
+        self.label_horizon = label_horizon
+        self.embargo = embargo
         self.metric = metric
         self.kwargs = kwargs
 
@@ -203,7 +213,7 @@ class AutoXGBTrainer:
         Fit the model with automated preprocessing and hyperparameter optimization.
 
         Args:
-            X: Training features. If ``time_column`` is set for walk-forward
+            X: Training features. If ``time_column`` is set for time-based
                 validation, it must be present and is used only for ordering.
             y: Training target
             validation_data: Optional (X_val, y_val) tuple (disables walk-forward)
@@ -222,6 +232,15 @@ class AutoXGBTrainer:
             raise ValueError("split_by must be 'row' or 'period'")
         if self.split_by == "period" and validation_data is None and self.time_column is None:
             raise ValueError("split_by='period' requires a time_column")
+        purged = None
+        if self.cv == "purged_kfold":
+            if not time_aware:
+                raise ValueError("purged_kfold requires a time_column and no validation_data")
+            purged = PurgedKFold(self.n_splits, self.label_horizon, self.embargo, self.split_by)
+        elif self.cv != "walk_forward":
+            raise ValueError("cv must be 'walk_forward' or 'purged_kfold'")
+        elif self.label_horizon or self.embargo:
+            raise ValueError("label_horizon and embargo require cv='purged_kfold'")
         if self.entity_column is not None:
             if not time_aware:
                 raise ValueError("entity_column requires a time_column and no validation_data")
@@ -299,32 +318,46 @@ class AutoXGBTrainer:
             unit = "dates" if by_period else "rows"
             n_test = max(1, int(round(n * test_size)))
             test_start = n - n_test
-            train_end = test_start - count_gap
+            # Keep every label used for tuning or final training clear of the holdout.
+            horizon = purged.label_horizon if purged is not None else 0
+            train_end = test_start - max(count_gap, horizon)
             if train_end <= 0:
-                raise ValueError(f"Not enough {unit} for the requested test_size and gap")
+                raise ValueError(f"Not enough {unit} for the holdout, gap and label horizon")
             if offsets is not None:
                 train_end, test_start = int(offsets[train_end]), int(offsets[test_start])
             if duration is not None:
-                train_end = duration_train_end(
-                    pd.DatetimeIndex(times), test_start, duration, "holdout"
+                train_end = min(
+                    train_end,
+                    duration_train_end(pd.DatetimeIndex(times), test_start, duration, "holdout"),
                 )
             X_train, y_train = X.iloc[:train_end], y_enc.iloc[:train_end]
             X_val, y_val = X.iloc[test_start:], y_enc.iloc[test_start:]
-            if self.n_splits >= 2:
+            groups = (
+                times.iloc[:train_end].to_numpy() if by_period or duration is not None else None
+            )
+            removal_counts = []
+            if purged is not None:
+                for tr, te, removed in purged.split_with_counts(X_train, groups):
+                    folds.append((tr, te))
+                    removal_counts.append(removed)
+            elif self.n_splits >= 2:
                 splitter = TimeSeriesSplitter(
                     n_splits=self.n_splits, gap=self.gap, split_by=self.split_by
-                )
-                groups = (
-                    times.iloc[:train_end].to_numpy() if by_period or duration is not None else None
                 )
                 folds = list(splitter.split(X_train, groups=groups))
             gap_label = str(self.gap) if duration is not None else f"{self.gap} {unit}"
             mode = f"split by period: {n} dates, " if by_period else ""
+            scheme = f"{len(folds)} expanding-window walk-forward folds for tuning, gap={gap_label}"
+            if purged is not None:
+                scheme = (
+                    f"purged k-fold tuning ({len(folds)} folds, label_horizon={horizon}, "
+                    f"embargo={purged.embargo} in {unit}), holdout gap={gap_label} "
+                    "subject to the label horizon"
+                )
             self.validation_info = {
-                "strategy": "walk_forward",
+                "strategy": self.cv,
                 "description": (
-                    f"Time-ordered by `{self.time_column}`: {mode}{len(folds)} expanding-window "
-                    f"walk-forward folds for tuning, gap={gap_label}, then an "
+                    f"Time-ordered by `{self.time_column}`: {mode}{scheme}, then an "
                     f"out-of-time holdout of the most recent {n_test} {unit}"
                 ),
                 "time_column": self.time_column,
@@ -347,6 +380,12 @@ class AutoXGBTrainer:
                     for i, (tr, te) in enumerate(folds)
                 ],
             }
+            if purged is not None:
+                self.validation_info.update(label_horizon=horizon, embargo=purged.embargo)
+                for fold, removed in zip(
+                    self.validation_info["folds"], removal_counts, strict=True
+                ):
+                    fold.update(removed)
             if by_period:
                 self.validation_info["n_periods"] = n
             if entities is not None:
@@ -408,7 +447,7 @@ class AutoXGBTrainer:
         X_val_encoded = self.preprocessor.transform(X_val)
         self.feature_names = list(X_train_encoded.columns)
 
-        # Pre-encode walk-forward folds once (preprocessor re-fitted per fold)
+        # Pre-encode tuning folds once (preprocessor re-fitted per fold)
         fold_data = []
         for tr, te in folds:
             enc = AutoEncoder()
@@ -484,7 +523,7 @@ class AutoXGBTrainer:
             fixed.update({"objective": "reg:squarederror", "eval_metric": "rmse"})
         self.best_params = {**fixed, **best}
 
-        # Walk-forward fold metrics for the chosen parameters
+        # Tuning fold metrics for the chosen parameters
         if fold_data:
             fold_metrics = []
             for i, (Xtr, ytr, Xte, yte) in enumerate(fold_data):
@@ -744,6 +783,9 @@ class AutoXGBTrainer:
             "gap": self.gap,
             "split_by": self.split_by,
             "entity_column": self.entity_column,
+            "cv": self.cv,
+            "label_horizon": self.label_horizon,
+            "embargo": self.embargo,
             "metric": self.metric,
             "optimisation_metric": self.optimisation_metric,
             "walk_forward_results": self.walk_forward_results,
@@ -777,6 +819,9 @@ class AutoXGBTrainer:
             n_trials=save_dict.get("n_trials", 100),
             time_column=save_dict.get("time_column"),
             entity_column=save_dict.get("entity_column"),
+            cv=save_dict.get("cv", "walk_forward"),
+            label_horizon=save_dict.get("label_horizon", 0),
+            embargo=save_dict.get("embargo", 0),
             random_seed=save_dict.get("random_seed", 42),
         )
 

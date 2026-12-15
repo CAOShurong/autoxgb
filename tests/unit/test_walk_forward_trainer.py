@@ -418,3 +418,136 @@ def test_duration_errors(gap, message):
     )
     with pytest.raises(ValueError, match=message):
         trainer.fit(X, X.x % 2, test_size=0.2)
+
+
+def test_purged_fit_uses_only_eligible_rows_and_scores_holdout_once(monkeypatch):
+    from autoxgb.preprocessing.encoder import AutoEncoder
+
+    frame = pd.DataFrame({"time": np.arange(28), "x": np.arange(28)}).sample(frac=1, random_state=7)
+    fitted, scored = [], []
+    fit, evaluate = AutoEncoder.fit, AutoXGBTrainer._evaluate
+
+    def record_fit(self, X, y=None):
+        fitted.append(X.x.tolist())
+        assert X.x.tolist() == y.tolist()
+        return fit(self, X, y)
+
+    def record_score(self, task, model, X_enc, y_enc):
+        scored.append(y_enc.tolist())
+        return evaluate(self, task, model, X_enc, y_enc)
+
+    monkeypatch.setattr(AutoEncoder, "fit", record_fit)
+    monkeypatch.setattr(AutoXGBTrainer, "_evaluate", record_score)
+    trainer = AutoXGBTrainer(
+        time_column="time",
+        cv="purged_kfold",
+        n_splits=4,
+        label_horizon=2,
+        embargo=1,
+        task="regression",
+        n_trials=1,
+    )
+    trainer.fit(frame, frame.x, test_size=6 / 28)
+    info = trainer.validation_summary()
+    assert info["strategy"] == "purged_kfold"
+    # The final two pre-holdout labels reach into the holdout. The remaining 20 rows
+    # form four test blocks. For rows 5..9, purge 3,4,10,11 and embargo 12.
+    assert fitted[0] == list(range(20))
+    assert fitted[2] == [0, 1, 2, *range(13, 20)]
+    assert all(max(rows) < 20 for rows in fitted)
+    assert scored[-1] == list(range(22, 28))
+    assert all(max(rows) < 20 for rows in scored[:-1])
+    assert len(trainer.walk_forward_results["folds"]) == 4
+    assert [(f["purged_rows"], f["embargoed_rows"]) for f in info["folds"]] == [
+        (2, 1),
+        (4, 1),
+        (4, 1),
+        (2, 0),
+    ]
+
+
+def test_purged_period_card_counts_rows_before_entity_exclusion(tmp_path):
+    from autoxgb.workspace import Workspace
+
+    day = np.repeat(np.arange(28), 2 + np.arange(28) % 2)
+    x = np.arange(len(day))
+    data = tmp_path / "panel.csv"
+    pd.DataFrame(
+        {"day": day, "account": np.where(pd.Series(day).duplicated(), x, -1), "x": x, "y": x % 2}
+    ).to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+    result = ws.train(
+        data,
+        "y",
+        time_column="day",
+        entity_column="account",
+        split_by="period",
+        cv="purged_kfold",
+        label_horizon=2,
+        embargo=1,
+        n_splits=4,
+        n_trials=1,
+        test_size=6 / 28,
+    )
+    info = result["validation"]
+    assert info["holdout_period"] == [22, 27]
+    assert info["train_period"] == [0, 19]
+    second = info["folds"][1]
+    assert (second["test_start"], second["test_end"]) == (5, 9)
+    assert second["purged_rows"] == 10
+    assert second["embargoed_rows"] == 2
+    assert second["excluded_rows"] == 10
+    card = ws.model_card(result["model_id"])["markdown"]
+    assert "purged k-fold" in card.lower() and "after the test window" in card
+    assert "label_horizon=2" in card and "embargo=1" in card
+    assert "10 purged" in card and "2 embargoed" in card
+    assert "train through" not in card
+
+
+def test_purged_cli_and_saved_parameters(tmp_path):
+    data = tmp_path / "panel.csv"
+    x = np.arange(60)
+    pd.DataFrame({"day": x, "x": x, "label": x % 2}).to_csv(data, index=False)
+    output = tmp_path / "out"
+    result = CliRunner().invoke(
+        app,
+        [
+            "train",
+            str(data),
+            "label",
+            "--time-column",
+            "day",
+            "--cv",
+            "purged_kfold",
+            "--label-horizon",
+            "2",
+            "--embargo",
+            "1",
+            "--n-trials",
+            "1",
+            "--output",
+            str(output),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "Purged k-fold" in result.output
+    saved = AutoXGBTrainer.load(output / "model.pkl")
+    assert (saved.cv, saved.label_horizon, saved.embargo) == ("purged_kfold", 2, 1)
+    assert saved.validation_summary()["label_horizon"] == 2
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"cv": "unknown"},
+        {"cv": "purged_kfold"},
+        {"cv": "purged_kfold", "time_column": "t", "n_splits": 1},
+        {"cv": "purged_kfold", "time_column": "t", "label_horizon": -1},
+        {"cv": "purged_kfold", "time_column": "t", "embargo": -1},
+        {"time_column": "t", "embargo": 1},
+    ],
+)
+def test_purged_invalid_configuration(params):
+    x = np.arange(40)
+    with pytest.raises(ValueError, match="cv|time_column|n_splits|label_horizon|embargo"):
+        AutoXGBTrainer(n_trials=1, **params).fit(pd.DataFrame({"t": x, "x": x}), x % 2)
