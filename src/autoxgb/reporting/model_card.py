@@ -306,13 +306,28 @@ class ModelCardGenerator:
         info = details.get("validation_info") or {}
         unit = " of observed timestamps" if info.get("split_by") == "period" else ""
         lines.append(f"- **Test Set Size:** {details['test_size'] * 100:.1f}%{unit}")
+
+        def exclusions(window: Dict[str, Any]) -> str:
+            if "excluded_rows" not in window:
+                return ""
+            rows = window["excluded_rows"]
+            n = window["excluded_entities"]
+            return (
+                f", excluded {rows} training row{'s' if rows != 1 else ''} "
+                f"({n} distinct ID{'s' if n != 1 else ''})"
+            )
+
+        if info.get("entity_column") is not None:
+            lines.append(f"- **Entity isolation:** `{info['entity_column']}`")
         if info.get("holdout_period"):
             start, end = info["holdout_period"]
-            lines.append(f"- **Holdout:** {start} to {end}")
+            lines.append(
+                f"- **Holdout:** {start} to {end}" + exclusions(info.get("holdout_exclusions", {}))
+            )
         for fold in info.get("folds", []):
             lines.append(
                 f"- **Fold {fold['fold']}:** train through {fold['train_end']}, "
-                f"test from {fold['test_start']} to {fold['test_end']}"
+                f"test from {fold['test_start']} to {fold['test_end']}" + exclusions(fold)
             )
         if details["training_duration"] is not None:
             lines.append(f"- **Training Duration:** {details['training_duration']:.2f}s")

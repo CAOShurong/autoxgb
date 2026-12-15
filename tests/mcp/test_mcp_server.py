@@ -254,3 +254,30 @@ def test_period_split_through_mcp(tmp_path, credit_csv):
             assert info["holdout_period"][0] in card["markdown"]
 
     anyio.run(run)
+
+
+def test_entity_exclusions_through_mcp(tmp_path, credit_csv):
+    df = pd.read_csv(credit_csv)
+    df["day"] = np.arange(len(df))
+    df["account"] = np.where(df.day % 4, df.day, -1)
+    df.to_csv(credit_csv, index=False)
+    workspace = Workspace(tmp_path / "ws")
+    server = create_server(workspace)
+
+    async def run():
+        async with in_memory_client(server) as client:
+            params = {
+                "path": str(credit_csv),
+                "target": "default",
+                "time_column": "day",
+                "entity_column": "account",
+                "n_trials": 1,
+                "wait_seconds": 120,
+            }
+            job = _payload(await client.call_tool("train_model", params))
+            assert job["status"] == "completed", job.get("error")
+            saved = job["result"]
+            assert "account" not in workspace.get_model(saved["model_id"])["input_columns"]
+            assert saved["validation"]["holdout_exclusions"]["excluded_rows"] == 72
+
+    anyio.run(run)

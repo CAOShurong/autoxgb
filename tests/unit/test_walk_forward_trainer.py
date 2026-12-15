@@ -265,3 +265,117 @@ def test_cli_saves_period_split(tmp_path):
     assert info["split_by"] == "period"
     assert info["train_period"] == [0, 21]
     assert info["holdout_period"] == [24, 29]
+
+
+@pytest.mark.parametrize(("mode", "gap"), [("row", 4), ("period", 1)])
+def test_entity_exclusion_preserves_windows(mode, gap, monkeypatch, tmp_path):
+    from autoxgb.preprocessing.encoder import AutoEncoder
+
+    # Each day has a returning account, two new ones and a rotating account.
+    frame = pd.DataFrame(
+        {
+            "day": np.repeat(np.arange(25), 4),
+            "account": [f"new{i}" for i in range(100)],
+            "x": np.arange(100),
+        }
+    )
+    frame.loc[::4, "account"] = "repeat"
+    frame.loc[1::4, "account"] = [f"group{i % 7}" for i in range(25)]
+    frame = frame.sample(frac=1, random_state=63)
+    ordered = frame.sort_values("day", kind="stable").reset_index(drop=True)
+    seen = []
+    fit = AutoEncoder.fit
+
+    def record(self, X, y=None):
+        assert list(X.columns) == ["x"]
+        assert X.x.tolist() == y.tolist()
+        seen.append(X.x.tolist())
+        return fit(self, X, y)
+
+    monkeypatch.setattr(AutoEncoder, "fit", record)
+    trainer = AutoXGBTrainer(
+        time_column="day",
+        entity_column="account",
+        split_by=mode,
+        gap=gap,
+        n_splits=3,
+        task="regression",
+        n_trials=1,
+    ).fit(frame, frame.x)
+    info = trainer.validation_summary()
+    assert info["entity_column"] == "account"
+    assert trainer.preprocessor.feature_names_ == ["x"]
+    assert len(seen) == 4
+    # 76 pre-holdout rows, then a four-row gap. Each tuning test spans 16 rows.
+    for idx, (start, end) in enumerate([(80, 100), (28, 44), (44, 60), (60, 76)]):
+        train, test = ordered.iloc[: start - 4], ordered.iloc[start:end]
+        dropped = train.account.isin(test.account)
+        assert seen[idx] == train.loc[~dropped, "x"].tolist()
+        assert train.day.max() < test.day.min()
+        if idx:
+            window = info["folds"][idx - 1]
+            assert window["test_rows"] == len(test)
+            assert window["train_rows"] == len(seen[idx])
+            assert [window["test_start"], window["test_end"]] == [test.day.min(), test.day.max()]
+        else:
+            window = info["holdout_exclusions"]
+            assert trainer.holdout_features_.x.tolist() == test.x.tolist()
+        assert window["excluded_rows"] == dropped.sum()
+        assert window["excluded_entities"] == train.loc[dropped, "account"].nunique()
+
+    trainer.save(tmp_path / "model.pkl")
+    restored = AutoXGBTrainer.load(tmp_path / "model.pkl")
+    assert restored.entity_column == "account"
+    assert restored.validation_summary() == info
+    np.testing.assert_array_equal(restored.predict(frame[["x"]]), trainer.predict(frame))
+
+
+def test_entity_exclusion_rejects_invalid_inputs_and_empty_windows():
+    frame = pd.DataFrame({"day": np.arange(100), "account": "a", "x": np.arange(100)})
+    with pytest.raises(ValueError, match="time_column"):
+        AutoXGBTrainer(entity_column="account", n_trials=1).fit(frame, frame.x)
+    for name in ("day", "missing"):
+        with pytest.raises(ValueError, match="entity_column"):
+            AutoXGBTrainer(time_column="day", entity_column=name, n_trials=1).fit(frame, frame.x)
+    trainer = AutoXGBTrainer(time_column="day", entity_column="account", n_splits=3, n_trials=1)
+    with pytest.raises(ValueError, match="validation_data"):
+        trainer.fit(frame, frame.x, validation_data=(frame, frame.x))
+    with pytest.raises(ValueError, match="missing"):
+        trainer.fit(frame.assign(account=None), frame.x)
+    with pytest.raises(ValueError, match="fold 0"):
+        trainer.fit(frame, frame.x)
+    frame["account"] = frame.day // 5
+    frame.loc[80:, "account"] = np.arange(20)
+    with pytest.raises(ValueError, match="holdout"):
+        trainer.fit(frame, frame.x)
+
+
+def test_cli_entity_column(tmp_path):
+    path = tmp_path / "accounts.csv"
+    x = np.arange(100)
+    pd.DataFrame({"day": x, "id": np.where(x % 4, x, -1), "x": x, "label": x % 2}).to_csv(
+        path, index=False
+    )
+    result = CliRunner().invoke(
+        app,
+        [
+            "train",
+            str(path),
+            "label",
+            "--time-column",
+            "day",
+            "--entity-column",
+            "id",
+            "--n-trials",
+            "1",
+            "--output",
+            str(tmp_path / "out"),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    trainer = AutoXGBTrainer.load(tmp_path / "out" / "model.pkl")
+    assert trainer.feature_names == ["x"]
+    assert trainer.validation_info["holdout_exclusions"] == {
+        "excluded_rows": 20,
+        "excluded_entities": 1,
+    }

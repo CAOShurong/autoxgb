@@ -60,6 +60,9 @@ def train(
     ),
     n_splits: int = typer.Option(5, help="Walk-forward folds (with --time-column)"),
     gap: int = typer.Option(0, min=0, help="Rows or periods skipped before each test window"),
+    entity_column: Optional[str] = typer.Option(
+        None, help="With --time-column, exclude test IDs from each training window."
+    ),
     split_by: str = typer.Option(
         "row",
         help="Use 'row' or 'period' to count --test-size and --gap by row or distinct timestamp.",
@@ -144,6 +147,7 @@ def train(
         n_trials=n_trials,
         time_column=time_column,
         split_by=split_by,
+        entity_column=entity_column,
         random_seed=random_seed,
         n_splits=n_splits,
         gap=gap,

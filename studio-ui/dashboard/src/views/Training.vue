@@ -71,6 +71,16 @@
               </select>
             </label>
             <label class="block text-sm font-medium">
+              Entity ID <span class="text-gray-400 font-normal">(optional)</span>
+              <select v-model="config.entityColumn" class="input mt-2" data-testid="entity-column">
+                <option :value="null">No entity exclusion</option>
+                <option v-for="col in entityColumns" :key="col" :value="col">{{ col }}</option>
+              </select>
+            </label>
+            <p v-if="config.entityColumn" class="text-xs text-gray-500">
+              Each training window excludes IDs found in its test window. The ID is never a feature.
+            </p>
+            <label class="block text-sm font-medium">
               Gap ({{ config.splitBy === 'period' ? 'observed timestamps' : 'rows' }})
               <input v-model.number="config.gap" type="number" min="0" step="1"
                 class="input mt-2" data-testid="gap" />
@@ -276,6 +286,7 @@ const config = reactive({
   targetColumn: null as string | null,
   task: 'Auto-detect',
   timestampColumn: null as string | null,
+  entityColumn: null as string | null,
   splitBy: 'row' as 'row' | 'period',
   gap: 0,
   horizon: 30,
@@ -295,6 +306,14 @@ const selectedDataset = computed(() => {
 const selectedDatasetColumns = computed(() => {
   if (!selectedDataset.value) return []
   return selectedDataset.value.columnNames
+})
+
+const entityColumns = computed(() =>
+  selectedDatasetColumns.value.filter(col => col !== config.targetColumn && col !== config.timestampColumn)
+)
+
+watch(() => [config.datasetId, config.targetColumn, config.timestampColumn], () => {
+  config.entityColumn = null
 })
 
 const canTrain = computed(() => {
@@ -324,6 +343,7 @@ async function startTraining() {
       task: config.task === 'Auto-detect' ? 'auto' : config.task as any,
       targetColumn: config.targetColumn!,
       timestampColumn: config.timestampColumn || undefined,
+      entityColumn: config.timestampColumn ? config.entityColumn ?? undefined : undefined,
       splitBy: config.timestampColumn ? config.splitBy : 'row',
       gap: config.timestampColumn ? config.gap : 0,
       nTrials: config.nTrials,

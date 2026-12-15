@@ -73,6 +73,23 @@ For pre-sorted data, use `TimeSeriesSplitter(split_by="period")` and pass
 one timestamp per row as `groups` to `split`. Its integer `test_size` is
 the number of distinct timestamps per fold.
 
+## Evaluating accounts unseen in each window
+
+Pass `entity_column="account_id"` alongside `time_column` to measure performance
+on accounts absent from the corresponding training set. The CLI option is
+`--entity-column`. Studio exposes **Entity ID** after you select a time column.
+
+In both row and period mode, the split boundaries and gap are calculated first.
+For each fold, every training row whose ID occurs in that fold's test window is
+then removed before fitting the encoder and model. The final fit uses the same
+rule against the holdout. All test rows stay in place. An account excluded in
+one window can be used for training in another.
+
+The ID column must be present and complete. It is never a feature. If all
+training accounts return in a test window, training stops and names that
+window. The model card and `validation_info` report the number of training rows
+and distinct IDs removed per fold and for the holdout (`holdout_exclusions`).
+
 ## Choosing `gap`
 
 Set `gap` to at least the label horizon, measured in rows by default or

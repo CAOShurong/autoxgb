@@ -15,6 +15,21 @@ def period_offsets(times: np.ndarray) -> np.ndarray:
     return np.r_[np.flatnonzero(~index.duplicated()), len(index)]
 
 
+def exclude_test_entities(
+    entities: pd.Series, train: np.ndarray, test: np.ndarray, window: str
+) -> tuple[np.ndarray, dict[str, int]]:
+    """Remove returning IDs from a fixed training window without moving the test set."""
+    train_ids = entities.iloc[train]
+    overlap = train_ids.isin(entities.iloc[test])
+    kept = train[~overlap.to_numpy()]
+    if not len(kept):
+        raise ValueError(f"Entity exclusion left no training rows for {window}")
+    return kept, {
+        "excluded_rows": int(overlap.sum()),
+        "excluded_entities": int(train_ids[overlap].nunique()),
+    }
+
+
 class TimeSeriesSplitter(BaseCrossValidator):
     """
     Time-series cross-validation splitter with chronological ordering.

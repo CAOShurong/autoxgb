@@ -169,6 +169,7 @@ class Workspace:
         random_seed: int = 42,
         progress_callback: Callable[[dict[str, Any]], None] | None = None,
         split_by: str = "row",
+        entity_column: str | None = None,
     ) -> dict[str, Any]:
         """Train a model and register it in the workspace. Returns the model record."""
         df = self.load_data(data_path)
@@ -181,11 +182,18 @@ class Workspace:
         X = df.drop(columns=[target])
         y = df[target]
 
+        if entity_column is not None and entity_column not in X.columns:
+            raise WorkspaceError(f"Entity column {entity_column!r} not found")
+
         template_report = None
         if template:
             tpl = _get_template(template)
+            # Keep IDs out of derived features as well as the encoder.
+            ids = X.pop(entity_column) if entity_column is not None else None
             template_report = tpl.validate_data(X)
             X = tpl.engineer_features(X)
+            if ids is not None:
+                X[entity_column] = ids
 
         started = time.time()
         trainer = AutoXGBTrainer(
@@ -193,6 +201,7 @@ class Workspace:
             n_trials=n_trials,
             time_column=time_column,
             split_by=split_by,
+            entity_column=entity_column,
             random_seed=random_seed,
             n_splits=n_splits,
             gap=gap,
@@ -221,7 +230,7 @@ class Workspace:
             "time_column": time_column,
             "n_rows": int(len(df)),
             "n_features": len(trainer.feature_names or []),
-            "input_columns": [c for c in df.columns if c != target],
+            "input_columns": [c for c in df.columns if c not in (target, entity_column)],
             "classes": (
                 [_jsonable(c) for c in trainer.classes_] if trainer.classes_ is not None else None
             ),

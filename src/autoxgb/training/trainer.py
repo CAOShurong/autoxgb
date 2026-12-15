@@ -13,7 +13,7 @@ from xgboost import XGBClassifier, XGBRegressor
 from autoxgb.preprocessing.encoder import AutoEncoder
 from autoxgb.training.optimizer import HyperparameterOptimizer
 from autoxgb.validation.evaluator import ModelEvaluator
-from autoxgb.validation.splitter import TimeSeriesSplitter, period_offsets
+from autoxgb.validation.splitter import TimeSeriesSplitter, exclude_test_entities, period_offsets
 
 _SUMMARY_KEYS = {
     "classification": ["accuracy", "precision", "recall", "f1_score", "roc_auc", "log_loss"],
@@ -75,6 +75,7 @@ class AutoXGBTrainer:
         gap: int = 0,
         metric: Optional[str] = None,
         split_by: str = "row",
+        entity_column: Optional[str] = None,
         **kwargs: Any,
     ) -> None:
         """
@@ -95,6 +96,8 @@ class AutoXGBTrainer:
                 An unknown name raises ValueError in fit(), before training.
             split_by: "row" (default) or "period". The latter keeps equal timestamps
                 together and counts gap and the holdout fraction in observed periods.
+            entity_column: With time_column, exclude training rows whose ID occurs in
+                the following test window. The ID is never used as a feature.
             **kwargs: Additional parameters (kept for backwards compatibility)
         """
         self.task = task
@@ -104,6 +107,7 @@ class AutoXGBTrainer:
         self.n_splits = n_splits
         self.gap = gap
         self.split_by = split_by
+        self.entity_column = entity_column
         self.metric = metric
         self.kwargs = kwargs
 
@@ -211,6 +215,15 @@ class AutoXGBTrainer:
             raise ValueError("split_by must be 'row' or 'period'")
         if self.split_by == "period" and validation_data is None and self.time_column is None:
             raise ValueError("split_by='period' requires a time_column")
+        if self.entity_column is not None:
+            if not time_aware:
+                raise ValueError("entity_column requires a time_column and no validation_data")
+            if self.entity_column == self.time_column:
+                raise ValueError("entity_column must differ from time_column")
+            if self.entity_column not in X.columns:
+                raise ValueError(f"entity_column {self.entity_column!r} not found")
+            if X[self.entity_column].isna().any():
+                raise ValueError("entity_column must not contain missing IDs")
         if time_aware and self.gap < 0:
             raise ValueError("gap must be non-negative")
         if time_aware and self.time_column not in X.columns:
@@ -264,7 +277,10 @@ class AutoXGBTrainer:
             X = X.iloc[order].reset_index(drop=True)
             y_enc = y_enc.iloc[order].reset_index(drop=True)
             times = t_sorted.iloc[order].reset_index(drop=True)
-            X_feat = X.drop(columns=[self.time_column])
+            X = X.drop(columns=[self.time_column])
+            entities = X.pop(self.entity_column) if self.entity_column is not None else None
+            if entities is not None and X.shape[1] == 0:
+                raise ValueError("No features left after dropping time_column and entity_column")
 
             by_period = self.split_by == "period"
             offsets = period_offsets(times.to_numpy()) if by_period else None
@@ -277,8 +293,8 @@ class AutoXGBTrainer:
                 raise ValueError(f"Not enough {unit} for the requested test_size and gap")
             if offsets is not None:
                 train_end, test_start = int(offsets[train_end]), int(offsets[test_start])
-            X_train, y_train = X_feat.iloc[:train_end], y_enc.iloc[:train_end]
-            X_val, y_val = X_feat.iloc[test_start:], y_enc.iloc[test_start:]
+            X_train, y_train = X.iloc[:train_end], y_enc.iloc[:train_end]
+            X_val, y_val = X.iloc[test_start:], y_enc.iloc[test_start:]
             if self.n_splits >= 2:
                 splitter = TimeSeriesSplitter(
                     n_splits=self.n_splits, gap=self.gap, split_by=self.split_by
@@ -315,6 +331,25 @@ class AutoXGBTrainer:
             }
             if by_period:
                 self.validation_info["n_periods"] = n
+            if entities is not None:
+                # All indices refer to the original sorted frame. Filtering the holdout's
+                # training prefix first would shift the folds and remove test observations.
+                self.validation_info["entity_column"] = self.entity_column
+                for i, (tr, te) in enumerate(folds):
+                    kept, counts = exclude_test_entities(entities, tr, te, f"fold {i}")
+                    folds[i] = kept, te
+                    self.validation_info["folds"][i].update(
+                        counts, train_rows=len(kept), train_end=_fmt_time(times.iloc[kept[-1]])
+                    )
+                kept, counts = exclude_test_entities(
+                    entities, np.arange(train_end), np.arange(test_start, len(X)), "holdout"
+                )
+                X_train, y_train = X.iloc[kept], y_enc.iloc[kept]
+                self.validation_info["holdout_exclusions"] = counts
+                self.validation_info["train_period"] = [
+                    _fmt_time(times.iloc[kept[0]]),
+                    _fmt_time(times.iloc[kept[-1]]),
+                ]
         elif validation_data is None:
             stratify = (
                 y_enc if task == "classification" and y_enc.value_counts().min() >= 2 else None
@@ -359,9 +394,9 @@ class AutoXGBTrainer:
         fold_data = []
         for tr, te in folds:
             enc = AutoEncoder()
-            Xtr = enc.fit_transform(X_train.iloc[tr], y_train.iloc[tr])
-            Xte = enc.transform(X_train.iloc[te])
-            fold_data.append((Xtr, y_train.iloc[tr], Xte, y_train.iloc[te]))
+            Xtr = enc.fit_transform(X.iloc[tr], y_enc.iloc[tr])
+            Xte = enc.transform(X.iloc[te])
+            fold_data.append((Xtr, y_enc.iloc[tr], Xte, y_enc.iloc[te]))
 
         # Without walk-forward folds, tune on an inner split of the training rows
         # so the holdout that is reported is never used to choose hyperparameters.
@@ -514,6 +549,8 @@ class AutoXGBTrainer:
             X = pd.DataFrame(X, columns=[f"feature_{i}" for i in range(X.shape[1])])
         if self.time_column is not None and self.time_column in X.columns:
             X = X.drop(columns=[self.time_column])
+        if self.entity_column is not None:
+            X = X.drop(columns=[self.entity_column], errors="ignore")
         return self.preprocessor.transform(X)
 
     def predict_proba(self, X: Union[pd.DataFrame, np.ndarray]) -> np.ndarray:
@@ -688,6 +725,7 @@ class AutoXGBTrainer:
             "n_splits": self.n_splits,
             "gap": self.gap,
             "split_by": self.split_by,
+            "entity_column": self.entity_column,
             "metric": self.metric,
             "optimisation_metric": self.optimisation_metric,
             "walk_forward_results": self.walk_forward_results,
@@ -720,6 +758,7 @@ class AutoXGBTrainer:
             task=save_dict["task"],
             n_trials=save_dict.get("n_trials", 100),
             time_column=save_dict.get("time_column"),
+            entity_column=save_dict.get("entity_column"),
             random_seed=save_dict.get("random_seed", 42),
         )
 

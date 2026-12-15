@@ -58,6 +58,7 @@ export const createExperiment = (data: Partial<Experiment>) =>
     task: data.task,
     timestamp_column: data.timestampColumn ?? null,
     split_by: data.splitBy ?? 'row',
+    entity_column: data.entityColumn ?? null,
     gap: data.gap ?? 0,
     n_trials: data.nTrials,
     test_size: data.testSize,

@@ -11,6 +11,8 @@ First public release. The PyPI distribution is `autoxgboost`; the import
 package and the command stay `autoxgb`.
 
 ### Added
+- Set `entity_column` for walk-forward validation to exclude IDs seen in each
+  test window from its training data. Model cards show the exclusions.
 - Opt into `split_by="period"` to keep each timestamp together in walk-forward
   folds and the final holdout. The gap then counts observed timestamps.
 - **Walk-forward validation in `AutoXGBTrainer`.** `time_column`, `n_splits` and `gap`
