@@ -321,3 +321,32 @@ def test_tool_and_job_logs_exclude_arguments(tmp_path, credit_csv, monkeypatch, 
     ]
     assert all(e["job_id"] == result["job_id"] for e in events[1:])
     assert events[0]["request_id"] and len({e["request_id"] for e in events}) == 1
+
+
+def test_tuning_controls_through_mcp(tmp_path, credit_csv):
+    workspace = Workspace(tmp_path / "ws")
+    server = create_server(workspace)
+
+    async def run():
+        async with in_memory_client(server) as client:
+            params = {
+                "path": str(credit_csv),
+                "target": "default",
+                "time_column": "application_date",
+                "n_splits": 3,
+                "n_trials": 1,
+                "pruning": True,
+                "n_jobs": 1,
+                "device": "cpu",
+                "optuna_jobs": 2,
+                "wait_seconds": 120,
+            }
+            job = _payload(await client.call_tool("train_model", params))
+            assert job["status"] == "completed", job.get("error")
+            saved = workspace.get_model(job["result"]["model_id"])
+            assert saved["best_params"]["n_jobs"] == 1
+            assert saved["best_params"]["device"] == "cpu"
+            assert saved["validation"]["pruned_trials"] == 0
+            assert "**Pruned trials:** 0" in workspace.model_card(saved["model_id"])["markdown"]
+
+    anyio.run(run)

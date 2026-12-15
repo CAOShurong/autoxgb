@@ -53,6 +53,12 @@ def train(
     ),
     test_size: float = typer.Option(0.2, help="Test set size (0.0-1.0)"),
     n_trials: int = typer.Option(100, help="Number of Optuna optimization trials"),
+    pruning: bool = typer.Option(
+        False, "--pruning", help="Prune weak trials across folds (requires --time-column)."
+    ),
+    n_jobs: Optional[int] = typer.Option(None, help="XGBoost threads per model."),
+    device: Optional[str] = typer.Option(None, help="XGBoost device: cpu or cuda."),
+    optuna_jobs: int = typer.Option(1, help="Number of concurrent Optuna trials."),
     time_column: Optional[str] = typer.Option(
         None,
         help="Column that orders rows in time. Enables time-based tuning and an "
@@ -154,6 +160,10 @@ def train(
     trainer = AutoXGBTrainer(
         task=task,
         n_trials=n_trials,
+        pruning=pruning,
+        n_jobs=n_jobs,
+        device=device,
+        optuna_jobs=optuna_jobs,
         time_column=time_column,
         split_by=split_by,
         entity_column=entity_column,
@@ -179,6 +189,8 @@ def train(
     console.print("\n[green]✓[/green] Training complete!")
     console.print(f"[dim]Detected task: {trainer.task}[/dim]")
     info = trainer.validation_summary()
+    if "pruned_trials" in info:
+        console.print(f"Pruned trials: {info['pruned_trials']}")
     if info.get("description"):
         console.print(f"[dim]Validation: {info['description']}[/dim]")
 

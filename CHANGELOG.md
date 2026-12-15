@@ -16,6 +16,9 @@ package and the command stay `autoxgb`.
   to the data directory on start-up. [Back up before upgrading](docs/upgrading.md).
 
 ### Added
+- Opt in to pruning weak trials across tuning folds. Set XGBoost threads and
+  device independently of Optuna trial concurrency in Python, the CLI, the
+  scikit-learn estimators and MCP. See [tuning controls](docs/time-series-validation.md#tuning-controls).
 - Studio adds a storage readiness check, request IDs and opt-in Prometheus
   metrics. Studio and MCP can emit structured JSON logs for requests and
   training jobs. See [observability](docs/observability.md).

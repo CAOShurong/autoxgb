@@ -322,6 +322,8 @@ class ModelCardGenerator:
                 f"({n} distinct ID{'s' if n != 1 else ''})"
             )
 
+        if "pruned_trials" in info:
+            lines.append(f"- **Pruned trials:** {info['pruned_trials']}")
         if info.get("entity_column") is not None:
             lines.append(f"- **Entity isolation:** `{info['entity_column']}`")
         if info.get("holdout_period"):
