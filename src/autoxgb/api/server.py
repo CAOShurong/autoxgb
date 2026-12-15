@@ -20,8 +20,8 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
-from typing import Optional, Dict, Any, List, Set
+from pydantic import BaseModel, Field
+from typing import Optional, Dict, Any, List, Literal, Set
 import pandas as pd
 import json
 import os
@@ -211,6 +211,8 @@ def create_app(
         target_column: str
         task: Optional[str] = "auto"
         timestamp_column: Optional[str] = None
+        split_by: Literal["row", "period"] = "row"
+        gap: int = Field(default=0, ge=0)
         n_trials: int = 50
         test_size: float = 0.2
         horizon: Optional[int] = 30
@@ -561,6 +563,9 @@ def create_app(
     @api.post("/experiments")
     async def create_experiment(request: TrainRequest, background_tasks: BackgroundTasks):
         """Create and start a new experiment."""
+        if request.split_by == "period" and not request.timestamp_column:
+            raise HTTPException(status_code=422, detail="Period splits require a timestamp_column")
+
         # Get dataset
         conn = get_db()
         c = conn.cursor()
@@ -575,6 +580,8 @@ def create_app(
             "n_trials": request.n_trials,
             "test_size": request.test_size,
             "timestamp_column": request.timestamp_column,
+            "split_by": request.split_by,
+            "gap": request.gap,
             "horizon": request.horizon,
             "frequency": request.frequency,
         }
@@ -608,6 +615,8 @@ def create_app(
                 get_db,
                 models_dir,
                 time_column=request.timestamp_column,
+                split_by=request.split_by,
+                gap=request.gap,
             )
 
         background_tasks.add_task(run_training)
@@ -629,6 +638,8 @@ def create_app(
         get_db_func,
         models_dir_path,
         time_column: Optional[str] = None,
+        split_by: str = "row",
+        gap: int = 0,
     ):
         """Run training for an experiment (synchronous)."""
         conn = get_db_func()
@@ -671,6 +682,8 @@ def create_app(
                 task=actual_task,
                 n_trials=n_trials,
                 time_column=time_column or None,
+                split_by=split_by,
+                gap=gap,
             )
 
             def on_trial(p: Dict[str, Any]):
@@ -822,6 +835,7 @@ def create_app(
             n_samples=int(row["dataset_rows"] or 0),
             training_duration=config.get("training_seconds"),
             validation_strategy=validation.get("description", "holdout"),
+            validation_info=validation,
             test_size=float(config.get("test_size", 0.2)),
         )
         card.add_performance_metrics(

@@ -62,15 +62,22 @@ Missing calendar days do not count. Distinct times on the same day stay
 distinct, so use a date column for daily splits. An account can still appear
 in different periods.
 
+The same option is available as `--split-by period` on `autoxgb train`, or
+`split_by="period"` on the sklearn estimators, `Workspace.train` and the MCP
+`train_model` tool. In Studio, choose a **Time column**, select **Distinct
+timestamps** under **Split by**, then set **Gap** in observed timestamps.
+The model card shows the split unit and the dates of the holdout and each
+tuning fold.
+
 For pre-sorted data, use `TimeSeriesSplitter(split_by="period")` and pass
 one timestamp per row as `groups` to `split`. Its integer `test_size` is
 the number of distinct timestamps per fold.
 
 ## Choosing `gap`
 
-Set `gap` to at least the label horizon, measured in rows by default
-or observed timestamps in period mode. For a label built
-from the next 5 rows, use `gap=5`. If features use trailing windows that could
+Set `gap` to at least the label horizon, measured in rows by default or
+observed timestamps in period mode. For a label built from the next 5 rows,
+use `gap=5` in row mode. If features use trailing windows that could
 straddle the boundary, a larger gap is safer.
 
 ## Reading the results honestly

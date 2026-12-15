@@ -217,3 +217,40 @@ def test_stdio_transport(tmp_path, credit_csv):
         assert prof["n_columns"] == 6
 
     anyio.run(run)
+
+
+def test_period_split_through_mcp(tmp_path, credit_csv):
+    df = pd.read_csv(credit_csv)
+    df["application_date"] = np.repeat(pd.bdate_range("2026-01-05", periods=60), 6)
+    df.to_csv(credit_csv, index=False)
+    server = create_server(Workspace(tmp_path / "ws"))
+
+    async def run():
+        async with in_memory_client(server) as client:
+            params = {
+                "path": str(credit_csv),
+                "target": "default",
+                "time_column": "application_date",
+                "split_by": "period",
+                "gap": 2,
+                "n_splits": 3,
+                "n_trials": 1,
+                "wait_seconds": 120,
+            }
+            job = _payload(await client.call_tool("train_model", params))
+            assert job["status"] == "completed", job.get("error")
+            saved = job["result"]
+            info = saved["validation"]
+            assert info["n_periods"] == 60
+            assert info["gap"] == 2
+            dates = df["application_date"].drop_duplicates().tolist()
+            assert pd.Timestamp(info["train_period"][1]) == dates[45]
+            assert pd.Timestamp(info["holdout_period"][0]) == dates[48]
+            card = _payload(
+                await client.call_tool("generate_model_card", {"model_id": saved["model_id"]})
+            )
+            assert "split by period: 60 dates" in card["markdown"]
+            assert info["folds"][0]["test_start"] in card["markdown"]
+            assert info["holdout_period"][0] in card["markdown"]
+
+    anyio.run(run)

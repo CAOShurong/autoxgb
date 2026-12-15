@@ -56,10 +56,14 @@ def train(
     time_column: Optional[str] = typer.Option(
         None,
         help="Column that orders rows in time. Enables walk-forward tuning and an "
-        "out-of-time holdout (the most recent --test-size rows)",
+        "out-of-time holdout of the most recent rows or periods.",
     ),
     n_splits: int = typer.Option(5, help="Walk-forward folds (with --time-column)"),
-    gap: int = typer.Option(0, help="Rows embargoed between train and test windows"),
+    gap: int = typer.Option(0, min=0, help="Rows or periods skipped before each test window"),
+    split_by: str = typer.Option(
+        "row",
+        help="Use 'row' or 'period' to count --test-size and --gap by row or distinct timestamp.",
+    ),
     metric: Optional[str] = typer.Option(
         None,
         help="Metric to optimise: f1_score|roc_auc|accuracy|precision|recall|log_loss "
@@ -139,6 +143,7 @@ def train(
         task=task,
         n_trials=n_trials,
         time_column=time_column,
+        split_by=split_by,
         random_seed=random_seed,
         n_splits=n_splits,
         gap=gap,

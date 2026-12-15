@@ -42,3 +42,34 @@ def test_studio_model_card(tmp_path):
         )
         db.commit()
     assert "Training Duration" not in client.get(f"{url}/model-card").json()["markdown"]
+
+
+def test_studio_period_split_and_card(tmp_path):
+    client = TestClient(create_app(data_dir=str(tmp_path)))
+    csv = "day,x,target\n" + "".join(f"2026-01-{i // 4 + 1:02d},{i},{i % 2}\n" for i in range(120))
+    data = client.post("/api/datasets", files={"file": ("panel.csv", csv, "text/csv")})
+    params = {
+        "dataset_id": data.json()["id"],
+        "target_column": "target",
+        "n_trials": 1,
+        "timestamp_column": "day",
+        "split_by": "period",
+        "gap": 2,
+    }
+    assert client.post("/api/experiments", json={**params, "split_by": "week"}).status_code == 422
+    experiment = client.post("/api/experiments", json=params)
+    url = f"/api/experiments/{experiment.json()['id']}"
+    run = client.get(url).json()
+    assert run["status"] == "completed", run["message"]
+    info = run["config"]["validation"]
+    assert info["split_by"] == "period"
+    assert info["train_period"][1].startswith("2026-01-22")
+    assert info["holdout_period"][0].startswith("2026-01-25")
+    card = client.get(f"{url}/model-card").json()["markdown"]
+    assert "split by period: 30 dates" in card
+    assert "20.0% of observed timestamps" in card
+    for fold in info["folds"]:
+        assert fold["train_end"] in card
+        assert fold["test_start"] in card
+        assert fold["test_end"] in card
+    assert all(date in card for date in info["holdout_period"])
