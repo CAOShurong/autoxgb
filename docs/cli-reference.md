@@ -86,6 +86,13 @@ last-value forecast before trusting it. Options:
 - `--steps`
 - `--output-dir` (default `forecasts`)
 
+## `autoxgb backup` and `autoxgb restore`
+
+`autoxgb backup --data-dir ./data --out studio.tar.gz` saves the Studio database
+and its data files. Wait for running jobs to finish first. Use a new archive name.
+`autoxgb restore studio.tar.gz --data-dir ./restored` restores to a new directory.
+See [Upgrading Studio](upgrading.md) for the migration and rollback steps.
+
 ## `autoxgb serve`
 
 Starts the Studio API. Options:
