@@ -1,6 +1,7 @@
 """Main training class for AutoXGBoost."""
 
 import pickle
+from io import BytesIO
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Union, cast
 
@@ -10,6 +11,7 @@ from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import LabelEncoder
 from xgboost import XGBClassifier, XGBRegressor
 
+from autoxgb._model_files import read_model, write_model
 from autoxgb.preprocessing.encoder import AutoEncoder
 from autoxgb.training.manifest import training_manifest, warn_on_version_change
 from autoxgb.training.optimizer import HyperparameterOptimizer
@@ -873,16 +875,17 @@ class AutoXGBTrainer:
             "validation_info": self.validation_info,
         }
 
-        with open(path, "wb") as f:
-            pickle.dump(save_dict, f)
+        write_model(path, pickle.dumps(save_dict))
 
     @classmethod
-    def load(cls, path: Union[str, Path]) -> "AutoXGBTrainer":
+    def load(cls, path: Union[str, Path], *, verify: bool = True) -> "AutoXGBTrainer":
         """
         Load a trained model.
 
         Args:
-            path: Path to the saved model
+            path: Path to the saved model from a trusted source.
+            verify: Require a signature when a signing key is configured. Set to
+                False only for trusted unsigned legacy files. Mismatches always fail.
 
         Returns:
             trainer: Loaded trainer instance
@@ -891,8 +894,8 @@ class AutoXGBTrainer:
         if not path.exists():
             raise FileNotFoundError(f"Model file not found: {path}")
 
-        with open(path, "rb") as f:
-            save_dict = pickle.load(f)
+        # Deserialise the same bytes we checked, without reopening the file.
+        save_dict = pickle.load(BytesIO(read_model(path, verify=verify)))
 
         # Create new instance
         trainer = cls(

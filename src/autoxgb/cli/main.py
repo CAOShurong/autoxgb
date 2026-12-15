@@ -262,6 +262,9 @@ def validate(
         "-o",
         help="Output directory for validation reports",
     ),
+    allow_unsigned: bool = typer.Option(
+        False, "--allow-unsigned", help="Allow a trusted legacy model without a signature."
+    ),
 ) -> None:
     """
     Validate a trained model on new data.
@@ -310,7 +313,7 @@ def validate(
     # Load model
     console.print("\n[yellow]⚙[/yellow]  Loading model...")
     try:
-        trainer = AutoXGBTrainer.load(model_path)
+        trainer = AutoXGBTrainer.load(model_path, verify=not allow_unsigned)
     except Exception as e:
         console.print(f"[red]✗[/red] Error loading model: {e}")
         raise typer.Exit(code=1)
@@ -374,6 +377,9 @@ def explain(
         Path("./explanations"), "--output", "-o", help="Output directory for SHAP reports"
     ),
     n_samples: int = typer.Option(100, help="Number of samples for SHAP analysis"),
+    allow_unsigned: bool = typer.Option(
+        False, "--allow-unsigned", help="Allow a trusted legacy model without a signature."
+    ),
 ) -> None:
     """
     Generate SHAP explanations for a trained model.
@@ -418,7 +424,7 @@ def explain(
     # Load model
     console.print("\n[yellow]⚙[/yellow]  Loading model...")
     try:
-        trainer = AutoXGBTrainer.load(model_path)
+        trainer = AutoXGBTrainer.load(model_path, verify=not allow_unsigned)
     except Exception as e:
         console.print(f"[red]✗[/red] Error loading model: {e}")
         raise typer.Exit(code=1)
