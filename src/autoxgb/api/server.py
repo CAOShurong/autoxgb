@@ -35,6 +35,7 @@ import threading
 
 # AutoXGBoost imports
 from autoxgb import AutoXGBTrainer
+from autoxgb._model_files import SIDECARS
 from autoxgb.validation.splitter import parse_gap
 from autoxgb.assistant import ConversationalAssistant, SuggestionsEngine
 from autoxgb.pipelines import PipelineEngine, PipelineTemplates
@@ -997,6 +998,8 @@ def create_app(
             filepath = Path(row["filepath"])
             if filepath.exists():
                 filepath.unlink()
+            for suffix in SIDECARS:
+                Path(str(filepath) + suffix).unlink(missing_ok=True)
 
         c.execute("DELETE FROM models WHERE id = ?", (model_id,))
         conn.commit()

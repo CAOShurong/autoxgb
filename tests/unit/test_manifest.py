@@ -60,13 +60,16 @@ def test_version_warning(fitted, tmp_path, caplog, package):
         assert package in caplog.text and versions[package] in caplog.text
 
 
-def test_legacy_model(fitted, tmp_path, caplog):
+def test_legacy_model(fitted, tmp_path, caplog, monkeypatch):
+    monkeypatch.delenv("AUTOXGB_MODEL_SIGNING_KEY", raising=False)
+    current = tmp_path / "current.pkl"
+    fitted.save(current)
+    state = pickle.loads(current.read_bytes())
     path = tmp_path / "old.pkl"
-    fitted.save(path)
-    state = pickle.loads(path.read_bytes())
     del state["manifest"]
     path.write_bytes(pickle.dumps(state))
-    loaded = AutoXGBTrainer.load(path)
+    with pytest.warns(UserWarning, match="SHA-256"):
+        loaded = AutoXGBTrainer.load(path)
     assert loaded.manifest is None
     X = pd.DataFrame({"signal": [2, 3], "feature": [2, 0]})
     np.testing.assert_array_equal(loaded.predict(X), fitted.predict(X))

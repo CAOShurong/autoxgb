@@ -11,6 +11,9 @@ First public release. The PyPI distribution is `autoxgboost`; the import
 package and the command stay `autoxgb`.
 
 ### Added
+- Check saved model bytes before loading. Training writes a SHA-256 digest and,
+  with `AUTOXGB_MODEL_SIGNING_KEY`, an HMAC signature. Storage backends and
+  MLflow keep the companion files alongside the model.
 - Record training versions, seed, Git revision and data fingerprint in saved
   models, model cards and workspace metadata. Loading a model warns if the
   AutoXGBoost or XGBoost major or minor version has changed.
