@@ -128,6 +128,9 @@ def test_full_tool_flow(tmp_path, credit_csv):
             models = _payload(await c.call_tool("list_models", {}))
             models = models if isinstance(models, list) else models["result"]
             assert models[0]["model_id"] == model_id
+            saved = _payload(await c.call_tool("get_model", {"model_id": model_id}))
+            manifest = job["result"]["manifest"]
+            assert models[0]["manifest"] == saved["manifest"] == manifest
 
             pred = _payload(
                 await c.call_tool(
@@ -161,6 +164,8 @@ def test_full_tool_flow(tmp_path, credit_csv):
 
             card = _payload(await c.call_tool("generate_model_card", {"model_id": model_id}))
             assert "walk-forward" in card["markdown"].lower()
+            assert "## Reproducibility" in card["markdown"]
+            assert manifest["data_sha256"] in card["markdown"]
             assert Path(card["path"]).exists()
 
             bad = await c.call_tool("get_model", {"model_id": "../etc"})

@@ -857,6 +857,7 @@ def create_app(
             training_duration=config.get("training_seconds"),
             validation_strategy=validation.get("description", "holdout"),
             validation_info=validation,
+            manifest=trainer.manifest,
             test_size=float(config.get("test_size", 0.2)),
         )
         card.add_performance_metrics(

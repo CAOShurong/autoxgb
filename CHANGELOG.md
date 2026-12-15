@@ -11,6 +11,9 @@ First public release. The PyPI distribution is `autoxgboost`; the import
 package and the command stay `autoxgb`.
 
 ### Added
+- Record training versions, seed, Git revision and data fingerprint in saved
+  models, model cards and workspace metadata. Loading a model warns if the
+  AutoXGBoost or XGBoost major or minor version has changed.
 - Opt into `cv="purged_kfold"` for overlapping labels. The model card reports
   purged and embargoed rows per fold and flags training on later observations.
 - Use an elapsed gap such as `gap="1D"` before each walk-forward test window
