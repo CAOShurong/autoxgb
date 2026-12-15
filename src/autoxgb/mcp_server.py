@@ -169,7 +169,7 @@ def create_server(
         time_column: str | None = None,
         n_trials: int = 20,
         n_splits: int = 5,
-        gap: int = 0,
+        gap: int | str = 0,
         test_size: float = 0.2,
         metric: str | None = None,
         template: str | None = None,
@@ -186,7 +186,8 @@ def create_server(
         - time_column: column ordering rows in time. Enables walk-forward validation:
           expanding-window folds (n_splits) and a final out-of-time holdout.
         - entity_column: with time_column, omit test IDs from each training window.
-        - split_by: count the test_size fraction and gap in rows (default) or use
+        - gap: integer count or a duration such as "1D" with time_column.
+        - split_by: count the test_size fraction and integer gaps in rows (default) or use
           "period" with time_column to keep each observed timestamp together.
         - metric: classification f1_score (default) | roc_auc | accuracy | log_loss;
           regression rmse (default) | mae | r2_score.

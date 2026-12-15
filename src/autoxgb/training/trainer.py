@@ -13,7 +13,14 @@ from xgboost import XGBClassifier, XGBRegressor
 from autoxgb.preprocessing.encoder import AutoEncoder
 from autoxgb.training.optimizer import HyperparameterOptimizer
 from autoxgb.validation.evaluator import ModelEvaluator
-from autoxgb.validation.splitter import TimeSeriesSplitter, exclude_test_entities, period_offsets
+from autoxgb.validation.splitter import (
+    TimeSeriesSplitter,
+    duration_train_end,
+    exclude_test_entities,
+    gap_timestamps,
+    parse_gap,
+    period_offsets,
+)
 
 _SUMMARY_KEYS = {
     "classification": ["accuracy", "precision", "recall", "f1_score", "roc_auc", "log_loss"],
@@ -72,7 +79,7 @@ class AutoXGBTrainer:
         time_column: Optional[str] = None,
         random_seed: int = 42,
         n_splits: int = 5,
-        gap: int = 0,
+        gap: int | str = 0,
         metric: Optional[str] = None,
         split_by: str = "row",
         entity_column: Optional[str] = None,
@@ -88,14 +95,14 @@ class AutoXGBTrainer:
                 be present in X unless an explicit validation set is supplied.
             random_seed: Random seed for reproducibility
             n_splits: Number of expanding-window folds used for walk-forward tuning
-            gap: Rows or periods dropped between each train window and the following test
-                window (an embargo, e.g. to cover label horizons that overlap)
+            gap: Rows or observed periods to skip, or an elapsed duration such as
+                "1D" with a time_column. Applies to each fold and the holdout.
             metric: Metric to optimise. Classification: 'f1_score' (default),
                 'roc_auc', 'accuracy', 'precision', 'recall', 'log_loss'.
                 Regression: 'rmse' (default), 'mae', 'mse', 'r2_score', 'mape'.
                 An unknown name raises ValueError in fit(), before training.
             split_by: "row" (default) or "period". The latter keeps equal timestamps
-                together and counts gap and the holdout fraction in observed periods.
+                together and counts integer gaps and the holdout fraction in observed periods.
             entity_column: With time_column, exclude training rows whose ID occurs in
                 the following test window. The ID is never used as a feature.
             **kwargs: Additional parameters (kept for backwards compatibility)
@@ -224,8 +231,9 @@ class AutoXGBTrainer:
                 raise ValueError(f"entity_column {self.entity_column!r} not found")
             if X[self.entity_column].isna().any():
                 raise ValueError("entity_column must not contain missing IDs")
-        if time_aware and self.gap < 0:
-            raise ValueError("gap must be non-negative")
+        count_gap, duration = parse_gap(self.gap)
+        if duration is not None and not time_aware:
+            raise ValueError("A duration gap requires a time_column and no validation_data")
         if time_aware and self.time_column not in X.columns:
             raise ValueError(
                 f"time_column {self.time_column!r} not found. Available columns: {list(X.columns)}"
@@ -270,9 +278,12 @@ class AutoXGBTrainer:
 
         if time_aware:
             t = X[self.time_column]
-            t_sorted = pd.to_datetime(t, errors="coerce") if t.dtype == object else t
-            if t_sorted.isna().any():
-                t_sorted = t
+            if duration is not None:
+                t_sorted = pd.Series(gap_timestamps(t))
+            else:
+                t_sorted = pd.to_datetime(t, errors="coerce") if t.dtype == object else t
+                if t_sorted.isna().any():
+                    t_sorted = t
             order = np.argsort(t_sorted.values, kind="stable")  # type: ignore[arg-type]  # pandas-stubs: .values may be an ExtensionArray
             X = X.iloc[order].reset_index(drop=True)
             y_enc = y_enc.iloc[order].reset_index(drop=True)
@@ -288,25 +299,32 @@ class AutoXGBTrainer:
             unit = "dates" if by_period else "rows"
             n_test = max(1, int(round(n * test_size)))
             test_start = n - n_test
-            train_end = test_start - self.gap
+            train_end = test_start - count_gap
             if train_end <= 0:
                 raise ValueError(f"Not enough {unit} for the requested test_size and gap")
             if offsets is not None:
                 train_end, test_start = int(offsets[train_end]), int(offsets[test_start])
+            if duration is not None:
+                train_end = duration_train_end(
+                    pd.DatetimeIndex(times), test_start, duration, "holdout"
+                )
             X_train, y_train = X.iloc[:train_end], y_enc.iloc[:train_end]
             X_val, y_val = X.iloc[test_start:], y_enc.iloc[test_start:]
             if self.n_splits >= 2:
                 splitter = TimeSeriesSplitter(
                     n_splits=self.n_splits, gap=self.gap, split_by=self.split_by
                 )
-                groups = times.iloc[:train_end].to_numpy() if by_period else None
+                groups = (
+                    times.iloc[:train_end].to_numpy() if by_period or duration is not None else None
+                )
                 folds = list(splitter.split(X_train, groups=groups))
+            gap_label = str(self.gap) if duration is not None else f"{self.gap} {unit}"
             mode = f"split by period: {n} dates, " if by_period else ""
             self.validation_info = {
                 "strategy": "walk_forward",
                 "description": (
                     f"Time-ordered by `{self.time_column}`: {mode}{len(folds)} expanding-window "
-                    f"walk-forward folds for tuning, gap={self.gap} {unit}, then an "
+                    f"walk-forward folds for tuning, gap={gap_label}, then an "
                     f"out-of-time holdout of the most recent {n_test} {unit}"
                 ),
                 "time_column": self.time_column,

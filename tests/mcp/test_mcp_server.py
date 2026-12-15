@@ -219,7 +219,8 @@ def test_stdio_transport(tmp_path, credit_csv):
     anyio.run(run)
 
 
-def test_period_split_through_mcp(tmp_path, credit_csv):
+@pytest.mark.parametrize("gap,last_train", [(2, 45), ("1D", 46)])
+def test_period_split_through_mcp(tmp_path, credit_csv, gap, last_train):
     df = pd.read_csv(credit_csv)
     df["application_date"] = np.repeat(pd.bdate_range("2026-01-05", periods=60), 6)
     df.to_csv(credit_csv, index=False)
@@ -232,7 +233,7 @@ def test_period_split_through_mcp(tmp_path, credit_csv):
                 "target": "default",
                 "time_column": "application_date",
                 "split_by": "period",
-                "gap": 2,
+                "gap": gap,
                 "n_splits": 3,
                 "n_trials": 1,
                 "wait_seconds": 120,
@@ -242,9 +243,9 @@ def test_period_split_through_mcp(tmp_path, credit_csv):
             saved = job["result"]
             info = saved["validation"]
             assert info["n_periods"] == 60
-            assert info["gap"] == 2
+            assert info["gap"] == gap
             dates = df["application_date"].drop_duplicates().tolist()
-            assert pd.Timestamp(info["train_period"][1]) == dates[45]
+            assert pd.Timestamp(info["train_period"][1]) == dates[last_train]
             assert pd.Timestamp(info["holdout_period"][0]) == dates[48]
             card = _payload(
                 await client.call_tool("generate_model_card", {"model_id": saved["model_id"]})

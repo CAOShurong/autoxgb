@@ -5,6 +5,7 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 
 from autoxgb.api.server import create_app
@@ -75,10 +76,11 @@ def test_studio_period_split_and_card(tmp_path):
     assert all(date in card for date in info["holdout_period"])
 
 
-def test_entity_exclusions_on_studio_card(tmp_path):
+@pytest.mark.parametrize("gap, excluded", [(0, 24), ("1D", 23)])
+def test_entity_exclusions_on_studio_card(tmp_path, gap, excluded):
     client = TestClient(create_app(data_dir=str(tmp_path)))
     csv = "day,account,x,target\n" + "".join(
-        f"{i//4},{i if i%4 else -1},{i},{i%2}\n" for i in range(120)
+        f"2026-01-{1+i//4:02d},{i if i%4 else -1},{i},{i%2}\n" for i in range(120)
     )
     data = client.post("/api/datasets", files={"file": ("panel.csv", csv, "text/csv")})
     params = {
@@ -88,16 +90,27 @@ def test_entity_exclusions_on_studio_card(tmp_path):
         "entity_column": "account",
     }
     assert client.post("/api/experiments", json=params).status_code == 422
-    params.update(timestamp_column="day", split_by="period")
+    if gap:
+        for invalid in ("NaT", "-1D", "nonsense"):
+            request = dict(params, timestamp_column="day", gap=invalid)
+            assert client.post("/api/experiments", json=request).status_code == 422
+    params.update(timestamp_column="day", split_by="period", gap=gap)
     experiment = client.post("/api/experiments", json=params)
     url = f"/api/experiments/{experiment.json()['id']}"
     run = client.get(url).json()
     assert run["status"] == "completed", run["message"]
     info = run["config"]["validation"]
-    assert info["holdout_exclusions"] == {"excluded_rows": 24, "excluded_entities": 1}
+    assert info["holdout_exclusions"] == {"excluded_rows": excluded, "excluded_entities": 1}
     card = client.get(f"{url}/model-card").json()["markdown"]
-    assert "24 training rows" in card
+    assert f"{excluded} training rows" in card
+    if gap:
+        assert "gap=1D" in card
+        assert info["train_period"][1].startswith("2026-01-23")
     for fold in info["folds"]:
         assert f"{fold['excluded_rows']} training rows" in card
+        # One returning account per day, counted only after the time cutoff.
+        days = datetime.fromisoformat(fold["test_start"]).day - 1 - int(bool(gap))
+        assert fold["excluded_rows"] == days
+        assert fold["train_rows"] == days * 3
         assert fold["excluded_entities"] == 1
     assert card.count("1 distinct ID") == len(info["folds"]) + 1

@@ -379,3 +379,42 @@ def test_cli_entity_column(tmp_path):
         "excluded_rows": 20,
         "excluded_entities": 1,
     }
+
+
+@pytest.mark.parametrize("mode", ["row", "period"])
+def test_duration_holdout_over_weekend(mode, tmp_path):
+    dates = pd.bdate_range(end="2026-01-16", periods=25)
+    X = pd.DataFrame({"date": dates.astype(str), "x": np.arange(25)}).sample(frac=1, random_state=0)
+    trainer = AutoXGBTrainer(time_column="date", split_by=mode, gap="1D", n_trials=1, n_splits=3)
+    trainer.fit(X, X.x % 2, test_size=0.2)
+    trainer.save(tmp_path / "model.pkl")
+    restored = AutoXGBTrainer.load(tmp_path / "model.pkl")
+    info = restored.validation_summary()
+    assert restored.gap == info["gap"] == "1D"
+    assert info["holdout_period"][0].startswith("2026-01-12")
+    assert info["train_period"][1].startswith("2026-01-09")
+    for fold in info["folds"]:
+        assert pd.Timestamp(fold["train_end"]) + pd.Timedelta("1D") < pd.Timestamp(
+            fold["test_start"]
+        )
+
+
+@pytest.mark.parametrize(
+    "gap,message",
+    [
+        ("1D", "time_column"),
+        ("0D", "gap"),
+        ("-1D", "gap"),
+        ("bad", "gap"),
+        ("NaT", "gap"),
+        ("100D", "holdout"),
+        ("10D", "fold 0"),
+    ],
+)
+def test_duration_errors(gap, message):
+    X = pd.DataFrame({"date": pd.date_range("2026-01-01", periods=30), "x": np.arange(30)})
+    trainer = AutoXGBTrainer(
+        time_column=None if gap == "1D" else "date", gap=gap, n_splits=3, n_trials=1
+    )
+    with pytest.raises(ValueError, match=message):
+        trainer.fit(X, X.x % 2, test_size=0.2)

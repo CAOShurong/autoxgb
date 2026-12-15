@@ -59,13 +59,15 @@ def train(
         "out-of-time holdout of the most recent rows or periods.",
     ),
     n_splits: int = typer.Option(5, help="Walk-forward folds (with --time-column)"),
-    gap: int = typer.Option(0, min=0, help="Rows or periods skipped before each test window"),
+    gap: str = typer.Option(
+        "0", help="Rows, observed periods or a duration such as 1D before each test window"
+    ),
     entity_column: Optional[str] = typer.Option(
         None, help="With --time-column, exclude test IDs from each training window."
     ),
     split_by: str = typer.Option(
         "row",
-        help="Use 'row' or 'period' to count --test-size and --gap by row or distinct timestamp.",
+        help="Use 'row' or 'period' to count --test-size and integer --gap by row or distinct timestamp.",
     ),
     metric: Optional[str] = typer.Option(
         None,
@@ -150,7 +152,7 @@ def train(
         entity_column=entity_column,
         random_seed=random_seed,
         n_splits=n_splits,
-        gap=gap,
+        gap=int(gap) if gap.isdecimal() else gap,
         metric=metric,
     )
 

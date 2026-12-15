@@ -161,7 +161,7 @@ class Workspace:
         time_column: str | None = None,
         n_trials: int = 20,
         n_splits: int = 5,
-        gap: int = 0,
+        gap: int | str = 0,
         test_size: float = 0.2,
         metric: str | None = None,
         template: str | None = None,
