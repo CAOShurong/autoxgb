@@ -59,6 +59,9 @@ def train(
     n_jobs: Optional[int] = typer.Option(None, help="XGBoost threads per model."),
     device: Optional[str] = typer.Option(None, help="XGBoost device: cpu or cuda."),
     optuna_jobs: int = typer.Option(1, help="Number of concurrent Optuna trials."),
+    early_stopping_rounds: Optional[int] = typer.Option(
+        None, min=1, help="Patience for early stopping within walk-forward folds."
+    ),
     time_column: Optional[str] = typer.Option(
         None,
         help="Column that orders rows in time. Enables time-based tuning and an "
@@ -164,6 +167,7 @@ def train(
         n_jobs=n_jobs,
         device=device,
         optuna_jobs=optuna_jobs,
+        early_stopping_rounds=early_stopping_rounds,
         time_column=time_column,
         split_by=split_by,
         entity_column=entity_column,

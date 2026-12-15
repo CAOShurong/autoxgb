@@ -215,6 +215,7 @@ def create_server(
         n_jobs: int | None = None,
         device: Literal["cpu", "cuda"] | None = None,
         optuna_jobs: int = 1,
+        early_stopping_rounds: int | None = None,
     ) -> dict[str, Any]:
         """Start training an XGBoost model with Optuna hyperparameter search.
 
@@ -230,6 +231,7 @@ def create_server(
         - metric: classification f1_score (default) | roc_auc | accuracy | log_loss;
           regression rmse (default) | mae | r2_score.
         - pruning: stop weak trials after at least half the tuning folds.
+        - early_stopping_rounds: positive patience within each walk-forward fold.
         - n_jobs: threads per XGBoost model. device: cpu or cuda.
         - optuna_jobs: concurrent trials (default 1).
         - template: optional domain template name from list_domain_templates.
@@ -246,6 +248,7 @@ def create_server(
             n_jobs=n_jobs,
             device=device,
             optuna_jobs=optuna_jobs,
+            early_stopping_rounds=early_stopping_rounds,
             n_splits=n_splits,
             gap=gap,
             test_size=test_size,

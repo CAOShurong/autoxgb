@@ -16,6 +16,9 @@ package and the command stay `autoxgb`.
   to the data directory on start-up. [Back up before upgrading](docs/upgrading.md).
 
 ### Added
+- Choose the tree count inside each walk-forward training window with optional
+  [early stopping](docs/time-series-validation.md#early-stopping-within-folds).
+  The model card records the final count and any skipped inner splits.
 - Opt in to pruning weak trials across tuning folds. Set XGBoost threads and
   device independently of Optuna trial concurrency in Python, the CLI, the
   scikit-learn estimators and MCP. See [tuning controls](docs/time-series-validation.md#tuning-controls).

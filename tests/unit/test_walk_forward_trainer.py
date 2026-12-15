@@ -683,6 +683,8 @@ def test_cli_training_controls(panel, tmp_path):
             "--n-trials",
             "1",
             "--pruning",
+            "--early-stopping-rounds",
+            "4",
             "--n-jobs",
             "1",
             "--device",
@@ -697,6 +699,7 @@ def test_cli_training_controls(panel, tmp_path):
     assert "Pruned trials: 0" in result.output
     loaded = AutoXGBTrainer.load(tmp_path / "model.pkl")
     assert (loaded.pruning, loaded.n_jobs, loaded.device, loaded.optuna_jobs) == (True, 1, "cpu", 2)
+    assert loaded.early_stopping_rounds == 4
 
 
 @pytest.mark.parametrize("options", [{"n_jobs": 0}, {"optuna_jobs": -2}, {"device": "tpu"}])

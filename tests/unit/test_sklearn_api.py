@@ -84,9 +84,11 @@ def test_clone_keeps_tuning_controls():
         n_jobs=1,
         device="cpu",
         optuna_jobs=2,
+        early_stopping_rounds=4,
     )
     fitted = clone(estimator).fit(X, y)
     assert fitted.trainer_.validation_summary()["pruned_trials"] == 0
     assert fitted.trainer_.optuna_jobs == 2
+    assert fitted.trainer_.validation_summary()["early_stopping"]["rounds"] == 4
     assert fitted.booster_.n_jobs == 1
     assert fitted.booster_.device == "cpu"

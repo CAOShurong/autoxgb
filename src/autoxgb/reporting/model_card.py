@@ -322,6 +322,16 @@ class ModelCardGenerator:
                 f"({n} distinct ID{'s' if n != 1 else ''})"
             )
 
+        if stopping := info.get("early_stopping"):
+            counts = [
+                str(f["n_estimators"]) for f in info["folds"] if f["best_iteration"] is not None
+            ]
+            summary = (
+                f"median of {', '.join(counts)} = {stopping['n_estimators']}"
+                if counts
+                else f"no valid inner splits, using cap of {stopping['cap']}"
+            )
+            lines.append(f"- **n_estimators chosen by early stopping:** {summary}")
         if "pruned_trials" in info:
             lines.append(f"- **Pruned trials:** {info['pruned_trials']}")
         if info.get("entity_column") is not None:
@@ -341,6 +351,8 @@ class ModelCardGenerator:
                 if purged
                 else f"train through {fold['train_end']}"
             )
+            if reason := fold.get("early_stopping_fallback"):
+                training += f" (early stopping skipped: {reason})"
             lines.append(
                 f"- **Fold {fold['fold']}:** {training}, "
                 f"test from {fold['test_start']} to {fold['test_end']}" + exclusions(fold)
