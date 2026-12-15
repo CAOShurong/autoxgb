@@ -21,6 +21,7 @@ from autoxgb.training.early_stopping import record_tree_counts, stopping_split
 from autoxgb.training.manifest import training_manifest, warn_on_version_change
 from autoxgb.training.optimizer import HyperparameterOptimizer
 from autoxgb.validation.evaluator import ModelEvaluator
+from autoxgb.validation.overfitting import backtest_overfitting
 from autoxgb.validation.splitter import (
     PurgedKFold,
     TimeSeriesSplitter,
@@ -574,6 +575,7 @@ class AutoXGBTrainer:
             params.update(resources)
             if fold_data:
                 scores = []
+                by_fold: list[float | None] = [None] * len(fold_data)
                 iterations: list[int | None] = [None] * len(fold_data)
                 for step, (Xtr, ytr, Xte, yte) in enumerate(fold_data, start=1):
                     if task == "classification" and ytr.nunique() < 2:
@@ -595,12 +597,15 @@ class AutoXGBTrainer:
                     if not np.isfinite(score):
                         continue
                     scores.append(score)
+                    by_fold[step - 1] = score
                     if self.pruning:
                         trial.report(float(np.mean(scores)), step=step)
                         # Count scored folds, even when earlier folds were unusable.
                         # A fully evaluated trial should always compete for best.
                         if len(scores) >= warmup and step < len(fold_data) and trial.should_prune():
+                            trial.set_user_attr("fold_scores", by_fold)
                             raise optuna.TrialPruned()
+                trial.set_user_attr("fold_scores", by_fold)
                 if stopping_data:
                     trial.set_user_attr("best_iterations", iterations)
                 return float(np.mean(scores)) if scores else float("-inf")
@@ -632,6 +637,26 @@ class AutoXGBTrainer:
             callbacks.append(_cb)
 
         best = optimizer.optimize(objective, callbacks=callbacks)
+        if fold_data and self.cv == "walk_forward":
+            assert optimizer.study is not None
+            # Read in trial-number order, even if parallel trials finished out of order.
+            rows = [
+                {
+                    "trial_id": t.number,
+                    "state": t.state.name.lower(),
+                    "scores": t.user_attrs["fold_scores"],
+                }
+                for t in optimizer.study.get_trials(deepcopy=False)
+            ]
+            value = optimizer.study.best_value
+            if self.optimisation_metric not in self._MAXIMISE:
+                value = -value
+            self.validation_info.update(
+                trial_scores=rows,
+                tuning_metric=self.optimisation_metric,
+                tuning_mean=value if np.isfinite(value) else None,
+                pbo=backtest_overfitting(rows),
+            )
         if self.pruning and optimizer.study is not None:
             self.validation_info["pruned_trials"] = len(
                 optimizer.study.get_trials(deepcopy=False, states=(optuna.trial.TrialState.PRUNED,))
