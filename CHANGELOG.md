@@ -16,6 +16,10 @@ package and the command stay `autoxgb`.
   to the data directory on start-up. [Back up before upgrading](docs/upgrading.md).
 
 ### Added
+- `ConversationalAssistant` can call OpenAI-compatible servers, Azure OpenAI
+  and Amazon Bedrock. The `gpt4` and `claude` options now call the selected
+  model too. [Choose a model explicitly](docs/integrations.md#conversational-assistant)
+  to send the current message. Studio and the default Python assistant stay local.
 - `autoxgb backup` and `autoxgb restore` move Studio data between directories.
 - Check saved model bytes before loading. Training writes a SHA-256 digest and,
   with `AUTOXGB_MODEL_SIGNING_KEY`, an HMAC signature. Storage backends and
