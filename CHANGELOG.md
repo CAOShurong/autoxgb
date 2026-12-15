@@ -58,6 +58,8 @@ package and the command stay `autoxgb`.
 - `autoxgb.integrations.mlflow.log_to_mlflow` (a pyfunc that takes raw frames, per-fold
   metrics and the model card) and `autoxgb.integrations.onnx.export_onnx`.
 - `autoxgb.datasets`: runtime downloaders for UCI credit default and FRED Treasury yields.
+- Compare tuning and later scores in a [walk-forward study](research/selection-bias/README.md)
+  using weekly Treasury yields and synthetic credit applications.
 - Examples: a walk-forward rates study, a credit-default notebook, and OpenAI Agents SDK and
   LangChain MCP clients.
 - Studio: a time-column field, live Optuna progress, a walk-forward fold table, SHAP on
