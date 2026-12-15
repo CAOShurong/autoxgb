@@ -29,7 +29,8 @@ import shutil
 import uuid
 import sqlite3
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
+from time import perf_counter
 import threading
 
 # AutoXGBoost imports
@@ -678,7 +679,9 @@ def create_app(
                 best_txt = f", best {p['metric']} {abs(best):.4f}" if best is not None else ""
                 update_progress(pct, f"Optuna trial {p['trial']}/{p['n_trials']}{best_txt}")
 
+            started = perf_counter()
             trainer.fit(X, y, test_size=test_size, progress_callback=on_trial)
+            training_seconds = perf_counter() - started
 
             update_progress(80, "Evaluating model...")
 
@@ -724,6 +727,7 @@ def create_app(
                 "SELECT config FROM experiments WHERE id = ?", (experiment_id,)
             ).fetchone()
             config = json.loads(row["config"]) if row and row["config"] else {}
+            config["training_seconds"] = training_seconds
             config["validation"] = trainer.validation_summary()
             config["walk_forward"] = trainer.walk_forward_results
             c.execute(
@@ -745,7 +749,7 @@ def create_app(
                     json.dumps(metrics),
                     str(model_path),
                     json.dumps(feature_importance),
-                    datetime.now().isoformat(),
+                    datetime.now(timezone.utc).isoformat(),
                     actual_task,
                     "Training complete!",
                     experiment_id,
@@ -816,7 +820,7 @@ def create_app(
         )
         card.add_training_details(
             n_samples=int(row["dataset_rows"] or 0),
-            n_features=len(trainer.feature_names or []),
+            training_duration=config.get("training_seconds"),
             validation_strategy=validation.get("description", "holdout"),
             test_size=float(config.get("test_size", 0.2)),
         )
@@ -829,8 +833,12 @@ def create_app(
                 {f"{k} (mean of {wf['n_splits']} folds)": v for k, v in wf["mean"].items()},
                 dataset="walk-forward",
             )
+        encoder = trainer.preprocessor
         card.add_feature_info(
-            feature_names=trainer.feature_names or [],
+            feature_names=trainer.feature_names,
+            encoded=True,
+            categorical_features=encoder.categorical_cols_ if encoder is not None else None,
+            numerical_features=encoder.numerical_cols_ if encoder is not None else None,
             feature_importance={f["feature"]: f["importance"] for f in importance},
         )
         card.add_hyperparameters(trainer.best_params or {})
