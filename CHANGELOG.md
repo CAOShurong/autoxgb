@@ -10,7 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 First public release. The PyPI distribution is `autoxgboost`; the import
 package and the command stay `autoxgb`.
 
+### Migrations
+<!-- For each schema change list the version transition, affected data and upgrade notes. -->
+- Studio schema 0 → 1 converts managed dataset and model paths to paths relative
+  to the data directory on start-up. [Back up before upgrading](docs/upgrading.md).
+
 ### Added
+- `autoxgb backup` and `autoxgb restore` move Studio data between directories.
 - Check saved model bytes before loading. Training writes a SHA-256 digest and,
   with `AUTOXGB_MODEL_SIGNING_KEY`, an HMAC signature. Storage backends and
   MLflow keep the companion files alongside the model.

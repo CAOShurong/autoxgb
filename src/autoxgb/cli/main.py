@@ -488,6 +488,44 @@ def explain(
 
 
 @app.command()
+def backup(
+    out: Path = typer.Option(..., "--out", help="New .tar.gz archive"),
+    data_dir: Path = typer.Option(Path("./data"), "--data-dir", "-d"),
+) -> None:
+    """Back up Studio while no jobs are writing datasets or models."""
+    import sqlite3
+    import tarfile
+
+    from autoxgb._studio_data import backup_studio
+
+    try:
+        backup_studio(data_dir, out)
+    except (OSError, sqlite3.Error, tarfile.TarError, ValueError) as exc:
+        typer.echo(f"Backup failed: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"Studio backup written to {out}")
+
+
+@app.command()
+def restore(
+    archive: Path = typer.Argument(..., exists=True, dir_okay=False),
+    data_dir: Path = typer.Option(..., "--data-dir", "-d", help="New Studio directory"),
+) -> None:
+    """Restore a trusted Studio backup into a new data directory."""
+    import sqlite3
+    import tarfile
+
+    from autoxgb._studio_data import restore_studio
+
+    try:
+        restore_studio(archive, data_dir)
+    except (OSError, sqlite3.Error, tarfile.TarError, ValueError) as exc:
+        typer.echo(f"Restore failed: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"Studio data restored to {data_dir}")
+
+
+@app.command()
 def serve(
     port: int = typer.Option(8000, "--port", "-p", help="Port to run the server on"),
     host: str = typer.Option(

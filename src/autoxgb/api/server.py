@@ -28,6 +28,7 @@ import os
 import shutil
 import uuid
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from datetime import datetime, timezone
 from time import perf_counter
@@ -36,6 +37,7 @@ import threading
 # AutoXGBoost imports
 from autoxgb import AutoXGBTrainer
 from autoxgb._model_files import SIDECARS
+from autoxgb._studio_data import DATABASE, migrate
 from autoxgb.validation.splitter import parse_gap
 from autoxgb.assistant import ConversationalAssistant, SuggestionsEngine
 from autoxgb.pipelines import PipelineEngine, PipelineTemplates
@@ -88,97 +90,16 @@ def create_app(
     app.add_middleware(LocalOriginGuard, allowed_origins=origins, allowed_hosts=allowed_hosts)
 
     # Storage paths
-    data_path = Path(data_dir)
+    data_path = Path(data_dir).resolve()
     models_dir = data_path / "models"
     datasets_dir = data_path / "datasets"
-    db_path = data_path / "autoxgb.db"
+    db_path = data_path / DATABASE
 
     data_path.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(db_path)) as db:
+        migrate(db, data_path)
     models_dir.mkdir(exist_ok=True)
     datasets_dir.mkdir(exist_ok=True)
-
-    # Initialize SQLite database
-    def init_db():
-        conn = sqlite3.connect(str(db_path))
-        conn.row_factory = sqlite3.Row
-        c = conn.cursor()
-
-        c.execute(
-            """
-            CREATE TABLE IF NOT EXISTS datasets (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                filename TEXT NOT NULL,
-                filepath TEXT NOT NULL,
-                rows INTEGER,
-                columns INTEGER,
-                file_size INTEGER,
-                column_names TEXT,
-                column_types TEXT,
-                description TEXT,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        """
-        )
-
-        c.execute(
-            """
-            CREATE TABLE IF NOT EXISTS experiments (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                dataset_id INTEGER,
-                target_column TEXT,
-                task TEXT,
-                status TEXT DEFAULT 'pending',
-                progress INTEGER DEFAULT 0,
-                message TEXT,
-                config TEXT,
-                metrics TEXT,
-                model_path TEXT,
-                feature_importance TEXT,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                completed_at TIMESTAMP,
-                FOREIGN KEY (dataset_id) REFERENCES datasets(id)
-            )
-        """
-        )
-
-        c.execute(
-            """
-            CREATE TABLE IF NOT EXISTS models (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                experiment_id INTEGER,
-                filepath TEXT NOT NULL,
-                task TEXT,
-                metrics TEXT,
-                is_active INTEGER DEFAULT 0,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (experiment_id) REFERENCES experiments(id)
-            )
-        """
-        )
-
-        c.execute(
-            """
-            CREATE TABLE IF NOT EXISTS suggestions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                dataset_id INTEGER,
-                category TEXT,
-                priority TEXT,
-                title TEXT,
-                description TEXT,
-                action TEXT,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (dataset_id) REFERENCES datasets(id)
-            )
-        """
-        )
-
-        conn.commit()
-        conn.close()
-
-    init_db()
 
     def get_db():
         conn = sqlite3.connect(str(db_path))
@@ -305,7 +226,7 @@ def create_app(
 
         # Load preview
         try:
-            filepath = Path(d["filepath"])
+            filepath = data_path / d["filepath"]
             if filepath.exists():
                 df = pd.read_csv(filepath, nrows=100)
                 d["preview"] = df.to_dict(orient="records")
@@ -361,7 +282,7 @@ def create_app(
             (
                 name or file.filename,
                 file.filename,
-                str(filepath),
+                filepath.relative_to(data_path).as_posix(),
                 rows,
                 columns,
                 file_size,
@@ -396,7 +317,7 @@ def create_app(
             raise HTTPException(status_code=404, detail="Dataset not found")
 
         # Delete file
-        filepath = Path(row["filepath"])
+        filepath = data_path / row["filepath"]
         if filepath.exists():
             filepath.unlink()
 
@@ -419,7 +340,7 @@ def create_app(
         if not row:
             raise HTTPException(status_code=404, detail="Dataset not found")
 
-        filepath = Path(row["filepath"])
+        filepath = data_path / row["filepath"]
         if not filepath.exists():
             raise HTTPException(status_code=404, detail="Dataset file not found")
 
@@ -680,7 +601,7 @@ def create_app(
             update_progress(5, "Loading data...")
 
             # Load data
-            filepath = Path(dataset_path)
+            filepath = data_path / dataset_path
             df = pd.read_csv(filepath) if filepath.suffix == ".csv" else pd.read_parquet(filepath)
 
             update_progress(10, "Preparing features...")
@@ -782,7 +703,7 @@ def create_app(
             """,
                 (
                     json.dumps(metrics),
-                    str(model_path),
+                    model_path.relative_to(data_path).as_posix(),
                     json.dumps(feature_importance),
                     datetime.now(timezone.utc).isoformat(),
                     actual_task,
@@ -800,7 +721,7 @@ def create_app(
                 (
                     f"Model from Experiment {experiment_id}",
                     experiment_id,
-                    str(model_path),
+                    model_path.relative_to(data_path).as_posix(),
                     actual_task,
                     json.dumps(metrics),
                 ),
@@ -840,7 +761,7 @@ def create_app(
         if row["status"] != "completed" or not row["model_path"]:
             raise HTTPException(status_code=409, detail="Experiment has not completed")
 
-        trainer = AutoXGBTrainer.load(row["model_path"])
+        trainer = AutoXGBTrainer.load(data_path / row["model_path"])
         config = json.loads(row["config"]) if row["config"] else {}
         metrics = json.loads(row["metrics"]) if row["metrics"] else {}
         importance = json.loads(row["feature_importance"]) if row["feature_importance"] else []
@@ -941,7 +862,7 @@ def create_app(
     def _model_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
         """Serialise a models row in the camelCase shape the Studio expects."""
         m = dict(row)
-        filepath = Path(m["filepath"])
+        filepath = data_path / m["filepath"]
         return {
             "id": m["id"],
             "name": m["name"],
@@ -978,7 +899,7 @@ def create_app(
     @api.get("/models/{model_id}/download")
     async def download_model(model_id: int):
         """Download the pickled model file. Only load pickles you trust."""
-        filepath = Path(_model_row(model_id)["filepath"])
+        filepath = data_path / _model_row(model_id)["filepath"]
         if not filepath.exists():
             raise HTTPException(status_code=404, detail="Model file not found")
         return FileResponse(
@@ -995,7 +916,7 @@ def create_app(
         row = c.execute("SELECT filepath FROM models WHERE id = ?", (model_id,)).fetchone()
 
         if row:
-            filepath = Path(row["filepath"])
+            filepath = data_path / row["filepath"]
             if filepath.exists():
                 filepath.unlink()
             for suffix in SIDECARS:
@@ -1043,7 +964,7 @@ def create_app(
         if not row:
             raise HTTPException(status_code=404, detail="Model not found")
 
-        filepath = Path(row["filepath"])
+        filepath = data_path / row["filepath"]
         if not filepath.exists():
             raise HTTPException(status_code=404, detail="Model file not found")
         if not request.data:
@@ -1086,7 +1007,7 @@ def create_app(
 
             if row:
                 try:
-                    df = pd.read_csv(row["filepath"])
+                    df = pd.read_csv(data_path / row["filepath"])
                     assistant.load_dataset(df, row["name"])
 
                     if request.context.get("target_column"):
