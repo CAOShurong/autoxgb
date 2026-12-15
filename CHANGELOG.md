@@ -51,6 +51,9 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- Studio model cards distinguish categorical and numerical input columns from
+  features after encoding. New experiments record the fit duration and store
+  completion times in UTC. Older cards omit unmeasured durations (#40).
 - **Regression tuning with `metric="r2_score"` scored every trial -inf** (#25).
   `evaluate_regression` returned the key `r2`, so the trainer never found
   `r2_score`. It now returns both names. An unknown metric name also raises
