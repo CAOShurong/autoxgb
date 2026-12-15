@@ -168,3 +168,52 @@ def test_tiny_data_falls_back_and_says_so():
     trainer.fit(X, y, test_size=0.2)
     assert trainer.validation_info["tuning"] == "holdout"
     assert "optimistic" in trainer.validation_info["description"]
+
+
+@pytest.mark.parametrize("uneven", [False, True])
+def test_walk_forward_by_period(uneven, tmp_path):
+    dates = pd.bdate_range("2026-01-05", periods=31)
+    counts = [10] * 31 if not uneven else [2] * 25 + [12] * 6
+    frame = pd.DataFrame({"date": dates.repeat(counts)})
+    frame["row"] = np.arange(len(frame))
+    frame = frame.sample(frac=1, random_state=31).reset_index(drop=True)
+    trainer = AutoXGBTrainer(
+        time_column="date", split_by="period", task="classification", gap=2, n_splits=3, n_trials=1
+    )
+    trainer.fit(frame, frame["row"] % 2, test_size=0.2)
+    info = trainer.validation_summary()
+    assert info["split_by"] == "period"
+    assert info["n_periods"] == 31
+    assert "split by period: 31 dates" in info["description"]
+    assert len(info["folds"]) == 3
+    for fold in info["folds"]:
+        end = dates.get_loc(pd.Timestamp(fold["train_end"]))
+        start = dates.get_loc(pd.Timestamp(fold["test_start"]))
+        assert end + 2 < start
+        assert fold["train_rows"] == sum(counts[: end + 1])
+        assert fold["test_rows"] == sum(counts[start : start + 4])
+    assert pd.Timestamp(info["train_period"][1]) == dates[-9]
+    assert pd.Timestamp(info["holdout_period"][0]) == dates[-6]
+    expected = frame[frame.date >= dates[-6]].sort_values("date", kind="stable")
+    np.testing.assert_array_equal(trainer.holdout_features_["row"], expected["row"])
+    if uneven:
+        assert len(expected) == 72 != round(0.2 * len(frame))
+    trainer.save(tmp_path / "period.pkl")
+    restored = AutoXGBTrainer.load(tmp_path / "period.pkl")
+    assert restored.split_by == "period"
+    assert restored.validation_summary() == info
+
+
+@pytest.mark.parametrize(
+    "kwargs, message",
+    [
+        ({"split_by": "week"}, "split_by"),
+        ({"split_by": "period"}, "time_column"),
+        ({"split_by": "period", "time_column": "date", "gap": -1}, "gap"),
+        ({"split_by": "period", "time_column": "date", "gap": 12}, "Not enough"),
+    ],
+)
+def test_bad_period_configuration_cannot_fall_back_to_random_holdout(kwargs, message):
+    X = pd.DataFrame({"date": np.repeat(np.arange(10), 10), "x": np.arange(100)})
+    with pytest.raises(ValueError, match=message):
+        AutoXGBTrainer(n_trials=1, **kwargs).fit(X, X["x"] % 2)

@@ -44,9 +44,32 @@ output, so you can tell which scheme produced a number. (With fewer than 20
 training rows there is no inner split; the description then warns that the
 holdout metrics are optimistic.)
 
+## Multiple rows per timestamp
+
+By default a cut can fall inside a date. When several accounts share the same
+timestamp, ask the trainer to keep all rows for each timestamp together.
+
+```python
+trainer = AutoXGBTrainer(time_column="date", split_by="period", n_splits=3, gap=2)
+trainer.fit(X, y, test_size=0.2)
+```
+
+The holdout takes the most recent 20% of distinct timestamps, rounded to
+the nearest whole timestamp with a minimum of one. It can contain more or
+less than 20% of the rows. Each fold and the holdout leave two complete
+observed timestamps out of training immediately before the test window.
+Missing calendar days do not count. Distinct times on the same day stay
+distinct, so use a date column for daily splits. An account can still appear
+in different periods.
+
+For pre-sorted data, use `TimeSeriesSplitter(split_by="period")` and pass
+one timestamp per row as `groups` to `split`. Its integer `test_size` is
+the number of distinct timestamps per fold.
+
 ## Choosing `gap`
 
-Set `gap` to at least the label horizon, measured in rows. For a label built
+Set `gap` to at least the label horizon, measured in rows by default
+or observed timestamps in period mode. For a label built
 from the next 5 rows, use `gap=5`. If features use trailing windows that could
 straddle the boundary, a larger gap is safer.
 
