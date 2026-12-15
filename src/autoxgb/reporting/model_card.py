@@ -324,9 +324,18 @@ class ModelCardGenerator:
             lines.append(
                 f"- **Holdout:** {start} to {end}" + exclusions(info.get("holdout_exclusions", {}))
             )
+        purged = info.get("strategy") == "purged_kfold"
+        if purged:
+            lines.append("- **Purged k-fold:** tuning can train on rows after the test window.")
         for fold in info.get("folds", []):
+            training = (
+                f"{fold['train_rows']} training rows, {fold['purged_rows']} purged, "
+                f"{fold['embargoed_rows']} embargoed"
+                if purged
+                else f"train through {fold['train_end']}"
+            )
             lines.append(
-                f"- **Fold {fold['fold']}:** train through {fold['train_end']}, "
+                f"- **Fold {fold['fold']}:** {training}, "
                 f"test from {fold['test_start']} to {fold['test_end']}" + exclusions(fold)
             )
         if details["training_duration"] is not None:

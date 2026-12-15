@@ -170,6 +170,9 @@ class Workspace:
         progress_callback: Callable[[dict[str, Any]], None] | None = None,
         split_by: str = "row",
         entity_column: str | None = None,
+        cv: str = "walk_forward",
+        label_horizon: int = 0,
+        embargo: int = 0,
     ) -> dict[str, Any]:
         """Train a model and register it in the workspace. Returns the model record."""
         df = self.load_data(data_path)
@@ -202,6 +205,9 @@ class Workspace:
             time_column=time_column,
             split_by=split_by,
             entity_column=entity_column,
+            cv=cv,
+            label_horizon=label_horizon,
+            embargo=embargo,
             random_seed=random_seed,
             n_splits=n_splits,
             gap=gap,
@@ -438,7 +444,9 @@ class Workspace:
             card.add_performance_metrics(
                 {f"{k} (mean over {wf['n_splits']} folds)": v for k, v in wf["mean"].items()}
                 | {f"{k} (std)": v for k, v in wf["std"].items()},
-                dataset="walk-forward",
+                dataset=(
+                    "purged k-fold" if val.get("strategy") == "purged_kfold" else "walk-forward"
+                ),
             )
         shap_imp = [s for s in meta.get("shap_importance") or [] if "feature" in s]
         card.add_feature_info(

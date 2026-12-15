@@ -2,8 +2,9 @@
 
 Financial data is time-ordered. A random train/test split lets the model learn
 from rows that come after the rows it is scored on. On market, credit and fraud
-data that leakage inflates scores, sometimes badly. If you give AutoXGBoost a
-time column, the whole pipeline respects time order.
+data that leakage can inflate scores. With a time column, AutoXGBoost uses
+past-only walk-forward tuning by default and reserves the most recent data
+for a final evaluation.
 
 ## What happens with `time_column`
 
@@ -112,6 +113,51 @@ For an integer, set `gap` to at least the label horizon, measured in rows by def
 observed timestamps in period mode. For a label built from the next 5 rows,
 use `gap=5` in row mode. If features use trailing windows that could
 straddle the boundary, a larger gap is safer.
+
+## Purged k-fold for overlapping labels
+
+Keep the default `cv="walk_forward"` to simulate predicting each test block
+from its past. Choose `cv="purged_kfold"` to test every eligible pre-holdout
+observation once, including the earliest block. **Tuning can train on rows
+after the test window.** Use the separate out-of-time holdout to assess
+performance on later data.
+
+```python
+trainer = AutoXGBTrainer(
+    time_column="date", cv="purged_kfold", n_splits=4,
+    label_horizon=2, embargo=1, split_by="period",
+)
+trainer.fit(X, y, test_size=0.2)
+```
+
+The same options work in `Workspace.train`. On the CLI use
+`--cv purged_kfold --label-horizon 2 --embargo 1 --split-by period`
+with `--time-column date`. For pre-sorted data, import `PurgedKFold` from
+`autoxgb.validation` and pass timestamps as `groups` for period splits.
+
+Both counts are non-negative integers, measured in rows by default or in
+distinct observed timestamps with `split_by="period"`. Each label covers
+the closed interval `[t, t + label_horizon]`. For test units 5 through 9
+and the settings above:
+
+1. Units 3 and 4 have labels that reach the test block. The last test label
+   ends at 11, so units 10 and 11 overlap it too. Purge all four.
+2. The embargo starts **after** the last label ends. Skip unit 12 and
+   resume training at 13. This is one unit more conservative than counting
+   the embargo from the last label end, which would resume at 12.
+3. Apply any `entity_column` exclusion to the remaining training rows.
+   The model card and `validation_info["folds"]` report the actual row
+   counts for each removal, even when periods contain different row counts.
+
+The final holdout keeps its original test dates. Before tuning and final
+fitting, remove enough preceding rows to satisfy both `gap` and the label
+horizon. Within tuning folds the horizon and embargo govern exclusions.
+An empty training set raises an error naming the fold. The existing
+`walk_forward_results` attribute holds the tuning scores for either scheme.
+
+See Marcos López de Prado, *Advances in Financial Machine Learning* (Wiley,
+2018), [chapter 7](https://www.oreilly.com/library/view/advances-in-financial/9781119482086/c07.xhtml),
+and the [boundary convention for this implementation](https://github.com/esploro-group/autoxgb/issues/32#issuecomment-7735654192).
 
 ## Reading the results honestly
 

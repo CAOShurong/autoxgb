@@ -209,3 +209,84 @@ class TimeSeriesSplitter(BaseCrossValidator):
     ) -> int:
         """Get number of splits."""
         return self.n_splits
+
+
+class PurgedKFold(BaseCrossValidator):
+    """Contiguous test folds for ordered data with overlapping label windows.
+
+    A label at t covers [t, t + label_horizon], including both endpoints.
+    Remove training labels that intersect any test label, then embargo the
+    next units after the last test label ends. Units are rows or, for
+    split_by="period", distinct sorted timestamps supplied through groups.
+
+    Unlike walk-forward validation, training can include rows after the test.
+    """
+
+    def __init__(
+        self, n_splits: int = 5, label_horizon: int = 0, embargo: int = 0, split_by: str = "row"
+    ) -> None:
+        for name, value, minimum in (
+            ("n_splits", n_splits, 2),
+            ("label_horizon", label_horizon, 0),
+            ("embargo", embargo, 0),
+        ):
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, np.integer))
+                or value < minimum
+            ):
+                raise ValueError(f"{name} must be an integer >= {minimum}")
+        if split_by not in ("row", "period"):
+            raise ValueError("split_by must be 'row' or 'period'")
+        self.n_splits = int(n_splits)
+        self.label_horizon = int(label_horizon)
+        self.embargo = int(embargo)
+        self.split_by = split_by
+
+    def get_n_splits(
+        self,
+        X: pd.DataFrame | np.ndarray | None = None,
+        y: pd.Series | np.ndarray | None = None,
+        groups: np.ndarray | None = None,
+    ) -> int:
+        return self.n_splits
+
+    def split(
+        self,
+        X: pd.DataFrame | np.ndarray,
+        y: pd.Series | np.ndarray | None = None,
+        groups: np.ndarray | None = None,
+    ) -> Iterator[tuple[np.ndarray, np.ndarray]]:
+        """Yield training and test row indices in chronological order."""
+        for train, test, _ in self.split_with_counts(X, groups):
+            yield train, test
+
+    def split_with_counts(
+        self, X: pd.DataFrame | np.ndarray, groups: np.ndarray | None = None
+    ) -> Iterator[tuple[np.ndarray, np.ndarray, dict[str, int]]]:
+        """Yield the same splits with the actual number of rows removed by each rule."""
+        if self.split_by == "period":
+            if groups is None or np.shape(groups) != (len(X),):
+                raise ValueError("Period splits require one timestamp per row in groups")
+            offsets = period_offsets(groups)
+        else:
+            offsets = np.arange(len(X) + 1)
+        n = len(offsets) - 1
+        if self.n_splits > n:
+            raise ValueError(f"n_splits={self.n_splits} exceeds the {n} available split units")
+
+        rows = np.arange(len(X))
+        for i, block in enumerate(np.array_split(np.arange(n), self.n_splits)):
+            # All ends below are exclusive. Embargo starts after the last test label.
+            start, stop = int(block[0]), int(block[-1]) + 1
+            left = max(0, start - self.label_horizon)
+            right = min(n, stop + self.label_horizon)
+            resume = min(n, right + self.embargo)
+            train = np.concatenate((rows[: offsets[left]], rows[offsets[resume] :]))
+            if not len(train):
+                raise ValueError(f"Purging and embargo left no training rows for fold {i}")
+            test = rows[offsets[start] : offsets[stop]]
+            yield train, test, {
+                "purged_rows": int(offsets[start] - offsets[left] + offsets[right] - offsets[stop]),
+                "embargoed_rows": int(offsets[resume] - offsets[right]),
+            }
