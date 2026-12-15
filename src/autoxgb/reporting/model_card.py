@@ -73,6 +73,7 @@ class ModelCardGenerator:
         training_duration: Optional[float] = None,
         validation_strategy: str = "train_test_split",
         test_size: float = 0.2,
+        validation_info: Optional[Dict[str, Any]] = None,
     ) -> "ModelCardGenerator":
         """Add training dataset and process details.
 
@@ -82,6 +83,7 @@ class ModelCardGenerator:
             training_duration: Training time in seconds
             validation_strategy: Validation approach used
             test_size: Proportion of data used for validation
+            validation_info: Optional trainer summary with the recorded window boundaries
 
         Returns:
             Self for method chaining
@@ -92,6 +94,7 @@ class ModelCardGenerator:
             "training_duration": training_duration,
             "validation_strategy": validation_strategy,
             "test_size": test_size,
+            "validation_info": validation_info,
         }
         return self
 
@@ -300,7 +303,17 @@ class ModelCardGenerator:
         if details["n_features"] is not None:
             lines.append(f"- **Number of Features:** {details['n_features']}")
         lines.append(f"- **Validation Strategy:** {details['validation_strategy']}")
-        lines.append(f"- **Test Set Size:** {details['test_size'] * 100:.1f}%")
+        info = details.get("validation_info") or {}
+        unit = " of observed timestamps" if info.get("split_by") == "period" else ""
+        lines.append(f"- **Test Set Size:** {details['test_size'] * 100:.1f}%{unit}")
+        if info.get("holdout_period"):
+            start, end = info["holdout_period"]
+            lines.append(f"- **Holdout:** {start} to {end}")
+        for fold in info.get("folds", []):
+            lines.append(
+                f"- **Fold {fold['fold']}:** train through {fold['train_end']}, "
+                f"test from {fold['test_start']} to {fold['test_end']}"
+            )
         if details["training_duration"] is not None:
             lines.append(f"- **Training Duration:** {details['training_duration']:.2f}s")
         return "\n".join(lines)

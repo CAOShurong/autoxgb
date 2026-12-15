@@ -13,7 +13,7 @@ from xgboost import XGBClassifier, XGBRegressor
 from autoxgb.preprocessing.encoder import AutoEncoder
 from autoxgb.training.optimizer import HyperparameterOptimizer
 from autoxgb.validation.evaluator import ModelEvaluator
-from autoxgb.validation.splitter import TimeSeriesSplitter
+from autoxgb.validation.splitter import TimeSeriesSplitter, period_offsets
 
 _SUMMARY_KEYS = {
     "classification": ["accuracy", "precision", "recall", "f1_score", "roc_auc", "log_loss"],
@@ -74,6 +74,7 @@ class AutoXGBTrainer:
         n_splits: int = 5,
         gap: int = 0,
         metric: Optional[str] = None,
+        split_by: str = "row",
         **kwargs: Any,
     ) -> None:
         """
@@ -86,12 +87,14 @@ class AutoXGBTrainer:
                 be present in X unless an explicit validation set is supplied.
             random_seed: Random seed for reproducibility
             n_splits: Number of expanding-window folds used for walk-forward tuning
-            gap: Rows dropped between each train window and the following test
+            gap: Rows or periods dropped between each train window and the following test
                 window (an embargo, e.g. to cover label horizons that overlap)
             metric: Metric to optimise. Classification: 'f1_score' (default),
                 'roc_auc', 'accuracy', 'precision', 'recall', 'log_loss'.
                 Regression: 'rmse' (default), 'mae', 'mse', 'r2_score', 'mape'.
                 An unknown name raises ValueError in fit(), before training.
+            split_by: "row" (default) or "period". The latter keeps equal timestamps
+                together and counts gap and the holdout fraction in observed periods.
             **kwargs: Additional parameters (kept for backwards compatibility)
         """
         self.task = task
@@ -100,6 +103,7 @@ class AutoXGBTrainer:
         self.random_seed = random_seed
         self.n_splits = n_splits
         self.gap = gap
+        self.split_by = split_by
         self.metric = metric
         self.kwargs = kwargs
 
@@ -192,7 +196,7 @@ class AutoXGBTrainer:
                 validation, it must be present and is used only for ordering.
             y: Training target
             validation_data: Optional (X_val, y_val) tuple (disables walk-forward)
-            test_size: Fraction of rows held out (the most recent rows when
+            test_size: Fraction of rows or periods held out (the most recent when
                 ``time_column`` is set, a random sample otherwise)
             progress_callback: Called after every Optuna trial with a dict
                 ``{"trial", "n_trials", "best_value", "metric"}``
@@ -203,6 +207,12 @@ class AutoXGBTrainer:
         if isinstance(X, np.ndarray):
             X = pd.DataFrame(X, columns=[f"feature_{i}" for i in range(X.shape[1])])
         time_aware = validation_data is None and self.time_column is not None
+        if self.split_by not in ("row", "period"):
+            raise ValueError("split_by must be 'row' or 'period'")
+        if self.split_by == "period" and validation_data is None and self.time_column is None:
+            raise ValueError("split_by='period' requires a time_column")
+        if time_aware and self.gap < 0:
+            raise ValueError("gap must be non-negative")
         if time_aware and self.time_column not in X.columns:
             raise ValueError(
                 f"time_column {self.time_column!r} not found. Available columns: {list(X.columns)}"
@@ -256,39 +266,40 @@ class AutoXGBTrainer:
             times = t_sorted.iloc[order].reset_index(drop=True)
             X_feat = X.drop(columns=[self.time_column])
 
-            n = len(X_feat)
+            by_period = self.split_by == "period"
+            offsets = period_offsets(times.to_numpy()) if by_period else None
+            n = len(offsets) - 1 if offsets is not None else len(times)
+            unit = "dates" if by_period else "rows"
             n_test = max(1, int(round(n * test_size)))
-            train_end = n - n_test - self.gap
+            test_start = n - n_test
+            train_end = test_start - self.gap
             if train_end <= 0:
-                raise ValueError("Not enough rows for the requested test_size and gap")
+                raise ValueError(f"Not enough {unit} for the requested test_size and gap")
+            if offsets is not None:
+                train_end, test_start = int(offsets[train_end]), int(offsets[test_start])
             X_train, y_train = X_feat.iloc[:train_end], y_enc.iloc[:train_end]
-            X_val, y_val = X_feat.iloc[n - n_test :], y_enc.iloc[n - n_test :]
-            folds = []
+            X_val, y_val = X_feat.iloc[test_start:], y_enc.iloc[test_start:]
             if self.n_splits >= 2:
-                fold_test = (len(X_train) - self.gap * self.n_splits) // (self.n_splits + 1)
-                if fold_test < 1:
-                    raise ValueError(
-                        f"Not enough rows ({len(X_train)}) for {self.n_splits} walk-forward "
-                        f"folds with gap={self.gap}"
-                    )
-                folds = list(
-                    TimeSeriesSplitter(
-                        n_splits=self.n_splits, test_size=fold_test, gap=self.gap
-                    ).split(X_train)
+                splitter = TimeSeriesSplitter(
+                    n_splits=self.n_splits, gap=self.gap, split_by=self.split_by
                 )
+                groups = times.iloc[:train_end].to_numpy() if by_period else None
+                folds = list(splitter.split(X_train, groups=groups))
+            mode = f"split by period: {n} dates, " if by_period else ""
             self.validation_info = {
                 "strategy": "walk_forward",
                 "description": (
-                    f"Time-ordered by `{self.time_column}`: {len(folds)} expanding-window "
-                    f"walk-forward folds for tuning, gap={self.gap} rows, then an "
-                    f"out-of-time holdout of the most recent {n_test} rows"
+                    f"Time-ordered by `{self.time_column}`: {mode}{len(folds)} expanding-window "
+                    f"walk-forward folds for tuning, gap={self.gap} {unit}, then an "
+                    f"out-of-time holdout of the most recent {n_test} {unit}"
                 ),
                 "time_column": self.time_column,
+                "split_by": self.split_by,
                 "test_size": test_size,
                 "gap": self.gap,
                 "n_splits": len(folds),
                 "train_period": [_fmt_time(times.iloc[0]), _fmt_time(times.iloc[train_end - 1])],
-                "holdout_period": [_fmt_time(times.iloc[n - n_test]), _fmt_time(times.iloc[-1])],
+                "holdout_period": [_fmt_time(times.iloc[test_start]), _fmt_time(times.iloc[-1])],
                 "holdout_label": "out-of-time holdout",
                 "folds": [
                     {
@@ -302,6 +313,8 @@ class AutoXGBTrainer:
                     for i, (tr, te) in enumerate(folds)
                 ],
             }
+            if by_period:
+                self.validation_info["n_periods"] = n
         elif validation_data is None:
             stratify = (
                 y_enc if task == "classification" and y_enc.value_counts().min() >= 2 else None
@@ -674,6 +687,7 @@ class AutoXGBTrainer:
             "classes_": self.classes_,
             "n_splits": self.n_splits,
             "gap": self.gap,
+            "split_by": self.split_by,
             "metric": self.metric,
             "optimisation_metric": self.optimisation_metric,
             "walk_forward_results": self.walk_forward_results,
@@ -721,6 +735,7 @@ class AutoXGBTrainer:
         trainer.classes_ = save_dict.get("classes_")
         trainer.n_splits = save_dict.get("n_splits", 5)
         trainer.gap = save_dict.get("gap", 0)
+        trainer.split_by = save_dict.get("split_by", "row")
         trainer.metric = save_dict.get("metric")
         trainer.optimisation_metric = save_dict.get("optimisation_metric")
         trainer.walk_forward_results = save_dict.get("walk_forward_results")

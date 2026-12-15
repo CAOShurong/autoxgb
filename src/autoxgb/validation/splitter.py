@@ -7,6 +7,14 @@ import pandas as pd
 from sklearn.model_selection import BaseCrossValidator
 
 
+def period_offsets(times: np.ndarray) -> np.ndarray:
+    """Row offsets of sorted, distinct timestamps, including the exclusive end."""
+    index = pd.Index(times)
+    if index.hasnans or not index.is_monotonic_increasing:
+        raise ValueError("Period splits require sorted, non-missing timestamps")
+    return np.r_[np.flatnonzero(~index.duplicated()), len(index)]
+
+
 class TimeSeriesSplitter(BaseCrossValidator):
     """
     Time-series cross-validation splitter with chronological ordering.
@@ -28,6 +36,7 @@ class TimeSeriesSplitter(BaseCrossValidator):
         test_size: Optional[int] = None,
         gap: int = 0,
         expanding_window: bool = True,
+        split_by: str = "row",
     ) -> None:
         """
         Initialize time-series splitter.
@@ -35,12 +44,20 @@ class TimeSeriesSplitter(BaseCrossValidator):
         Args:
             n_splits: Number of splits
             test_size: Size of test set in each split (None = auto-calculate)
-            gap: Number of samples to skip between train and test
+            gap: Number of rows or observed periods to skip between train and test
             expanding_window: Use expanding window (True) or sliding window (False)
+            split_by: Count test_size and gap in rows ("row", default) or distinct
+                timestamps supplied through groups ("period").
         """
         if n_splits < 2:
             raise ValueError("n_splits must be at least 2")
 
+        if split_by not in ("row", "period"):
+            raise ValueError("split_by must be 'row' or 'period'")
+        if gap < 0:
+            raise ValueError("gap must be non-negative")
+
+        self.split_by = split_by
         self.n_splits = n_splits
         self.test_size = test_size
         self.gap = gap
@@ -58,12 +75,17 @@ class TimeSeriesSplitter(BaseCrossValidator):
         Args:
             X: Feature data
             y: Target data (unused, for sklearn compatibility)
-            groups: Group labels (unused, for sklearn compatibility)
+            groups: Sorted timestamp per row for period splits. Ignored in row mode.
 
         Yields:
             train_idx, test_idx: Indices for each split
         """
-        n_samples = len(X)
+        offsets = None
+        if self.split_by == "period":
+            if groups is None or np.shape(groups) != (len(X),):
+                raise ValueError("Period splits require one timestamp per row in groups")
+            offsets = period_offsets(groups)
+        n_samples = len(X) if offsets is None else len(offsets) - 1
 
         # Calculate test size if not provided
         if self.test_size is None:
@@ -76,13 +98,13 @@ class TimeSeriesSplitter(BaseCrossValidator):
         min_train_size = test_size
         total_needed = min_train_size + test_size * self.n_splits + self.gap * self.n_splits
 
-        if total_needed > n_samples:
+        if test_size < 1 or total_needed > n_samples:
             raise ValueError(
                 f"Not enough samples ({n_samples}) for {self.n_splits} splits "
                 f"with test_size={test_size} and gap={self.gap}"
             )
 
-        indices = np.arange(n_samples)
+        indices = np.arange(len(X))
 
         # Generate splits
         for i in range(self.n_splits):
@@ -104,6 +126,10 @@ class TimeSeriesSplitter(BaseCrossValidator):
             if train_end <= train_start:
                 continue
 
+            # Expand whole periods to row ranges only after calculating the gap.
+            if offsets is not None:
+                train_start, train_end = offsets[train_start], offsets[train_end]
+                test_start, test_end = offsets[test_start], offsets[test_end]
             train_idx = indices[train_start:train_end]
             test_idx = indices[test_start:test_end]
 

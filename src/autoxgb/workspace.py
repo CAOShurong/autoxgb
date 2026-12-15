@@ -168,6 +168,7 @@ class Workspace:
         name: str | None = None,
         random_seed: int = 42,
         progress_callback: Callable[[dict[str, Any]], None] | None = None,
+        split_by: str = "row",
     ) -> dict[str, Any]:
         """Train a model and register it in the workspace. Returns the model record."""
         df = self.load_data(data_path)
@@ -191,6 +192,7 @@ class Workspace:
             task=task,
             n_trials=n_trials,
             time_column=time_column,
+            split_by=split_by,
             random_seed=random_seed,
             n_splits=n_splits,
             gap=gap,
@@ -416,6 +418,7 @@ class Workspace:
             n_features=meta["n_features"],
             training_duration=meta.get("training_seconds"),
             validation_strategy=val.get("description", val.get("strategy", "holdout")),
+            validation_info=val,
             test_size=val.get("test_size", 0.2),
         )
         card.add_performance_metrics(

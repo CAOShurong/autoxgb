@@ -58,9 +58,28 @@
               </option>
             </select>
             <p class="text-xs text-gray-500 mt-1">
-              Rows are ordered by this column. Hyperparameters are tuned on expanding-window
-              walk-forward folds and the most recent rows are held out, so the model is never
-              validated on data older than what it was trained on.
+              Choose a time column to tune on earlier data and hold out the latest observations.
+            </p>
+          </div>
+
+          <div v-if="config.timestampColumn" class="space-y-3">
+            <label class="block text-sm font-medium">
+              Split by
+              <select v-model="config.splitBy" class="input mt-2" data-testid="split-by">
+                <option value="row">Rows</option>
+                <option value="period">Distinct timestamps</option>
+              </select>
+            </label>
+            <label class="block text-sm font-medium">
+              Gap ({{ config.splitBy === 'period' ? 'observed timestamps' : 'rows' }})
+              <input v-model.number="config.gap" type="number" min="0" step="1"
+                class="input mt-2" data-testid="gap" />
+            </label>
+            <p class="text-xs text-gray-500">
+              The gap is left out before each test window and the holdout.
+              <span v-if="config.splitBy === 'period'">
+                Rows with the same timestamp stay together. Missing dates do not count.
+              </span>
             </p>
           </div>
 
@@ -87,6 +106,7 @@
           <div>
             <label class="block text-sm font-medium mb-2">
               Test Split: {{ Math.round(config.testSize * 100) }}%
+              <span v-if="config.timestampColumn && config.splitBy === 'period'">of timestamps</span>
             </label>
             <input
               v-model.number="config.testSize"
@@ -256,6 +276,8 @@ const config = reactive({
   targetColumn: null as string | null,
   task: 'Auto-detect',
   timestampColumn: null as string | null,
+  splitBy: 'row' as 'row' | 'period',
+  gap: 0,
   horizon: 30,
   frequency: 'D',
   nTrials: 50,
@@ -276,7 +298,8 @@ const selectedDatasetColumns = computed(() => {
 })
 
 const canTrain = computed(() => {
-  return config.datasetId && config.targetColumn && config.name
+  const validGap = !config.timestampColumn || (Number.isInteger(config.gap) && config.gap >= 0)
+  return config.datasetId && config.targetColumn && config.name && validGap
 })
 
 async function onDatasetChange() {
@@ -301,6 +324,8 @@ async function startTraining() {
       task: config.task === 'Auto-detect' ? 'auto' : config.task as any,
       targetColumn: config.targetColumn!,
       timestampColumn: config.timestampColumn || undefined,
+      splitBy: config.timestampColumn ? config.splitBy : 'row',
+      gap: config.timestampColumn ? config.gap : 0,
       nTrials: config.nTrials,
       testSize: config.testSize,
       horizon: config.horizon,

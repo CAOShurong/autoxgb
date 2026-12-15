@@ -11,6 +11,8 @@ First public release. The PyPI distribution is `autoxgboost`; the import
 package and the command stay `autoxgb`.
 
 ### Added
+- Opt into `split_by="period"` to keep each timestamp together in walk-forward
+  folds and the final holdout. The gap then counts observed timestamps.
 - **Walk-forward validation in `AutoXGBTrainer`.** `time_column`, `n_splits` and `gap`
   give expanding-window folds with per-fold preprocessing and an out-of-time holdout.
   Results are in `walk_forward_results` and `validation_info`. Also new:

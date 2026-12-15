@@ -144,3 +144,52 @@ def test_time_series_splitter_covers_all_data():
     # Should use most of the data
     coverage = len(all_indices) / len(X)
     assert coverage > 0.8  # At least 80% of data used
+
+
+@pytest.mark.parametrize("expanding", [True, False])
+def test_period_splits_keep_whole_observed_dates(expanding):
+    dates = pd.bdate_range("2026-01-05", periods=31)
+    times = dates.repeat(1 + np.arange(len(dates)) % 5).to_numpy()
+    X = np.arange(len(times)).reshape(-1, 1)
+    splitter = TimeSeriesSplitter(
+        n_splits=3, gap=2, test_size=4, expanding_window=expanding, split_by="period"
+    )
+    folds = list(splitter.split(X, groups=times))
+    assert len(folds) == 3
+    for i, (train, test) in enumerate(folds):
+        start = len(dates) - (3 - i) * 4
+        first = 0 if expanding else start - 2 - 8
+        np.testing.assert_array_equal(
+            train, np.flatnonzero(np.isin(times, dates[first : start - 2]))
+        )
+        np.testing.assert_array_equal(
+            test, np.flatnonzero(np.isin(times, dates[start : start + 4]))
+        )
+        assert dates.get_loc(times[train].max()) + 2 < dates.get_loc(times[test].min())
+        assert not np.intersect1d(times[train], times[test]).size
+
+
+def test_one_row_per_timestamp_has_identical_folds():
+    X = np.arange(100).reshape(-1, 1)
+    rows = TimeSeriesSplitter(n_splits=3, gap=2)
+    periods = TimeSeriesSplitter(n_splits=3, gap=2, split_by="period")
+    for original, grouped in zip(rows.split(X), periods.split(X, groups=X[:, 0]), strict=True):
+        for a, b in zip(original, grouped, strict=True):
+            np.testing.assert_array_equal(a, b)
+
+
+@pytest.mark.parametrize(
+    "groups",
+    [None, np.arange(3), np.array([1, 3, 1, 4]), np.array([1, 2, 3, np.nan])],
+)
+def test_periods_require_one_sorted_nonmissing_timestamp_per_row(groups):
+    with pytest.raises(ValueError, match="timestamp"):
+        list(
+            TimeSeriesSplitter(n_splits=2, split_by="period").split(np.ones((4, 1)), groups=groups)
+        )
+
+
+def test_too_few_distinct_periods_for_folds():
+    times = np.repeat(np.arange(5), 100)
+    with pytest.raises(ValueError, match="Not enough"):
+        list(TimeSeriesSplitter(n_splits=3, gap=1, split_by="period").split(times, groups=times))
