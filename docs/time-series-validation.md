@@ -92,7 +92,23 @@ and distinct IDs removed per fold and for the holdout (`holdout_exclusions`).
 
 ## Choosing `gap`
 
-Set `gap` to at least the label horizon, measured in rows by default or
+For a label measured in elapsed time, set `gap="1D"` or another positive
+duration understood by `pandas.Timedelta`. This requires a `time_column`
+with valid dates or datetimes, in either split mode. For example, if a test
+starts on Monday 12 January, a one-day gap keeps Friday 9 January. A gap of
+one observed business date drops Friday. If the test starts on Tuesday,
+Monday is exactly on the one-day cutoff and is excluded.
+
+Only rows with `time < test_start - duration` are eligible for training.
+Trim the holdout's training data first. On that prefix, size the folds as
+for `gap=0`, then trim each training window without moving its test rows.
+Entity exclusion runs afterwards. An empty training window raises an error.
+
+Use `--gap 1D` on the CLI or choose **Elapsed time** under **Gap unit** in
+Studio. With `TimeSeriesSplitter`, supply sorted timestamps in `groups` even
+in row mode.
+
+For an integer, set `gap` to at least the label horizon, measured in rows by default or
 observed timestamps in period mode. For a label built from the next 5 rows,
 use `gap=5` in row mode. If features use trailing windows that could
 straddle the boundary, a larger gap is safer.

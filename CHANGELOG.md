@@ -11,6 +11,8 @@ First public release. The PyPI distribution is `autoxgboost`; the import
 package and the command stay `autoxgb`.
 
 ### Added
+- Use an elapsed gap such as `gap="1D"` before each walk-forward test window
+  and the holdout, even when dates are missing. Integer gaps keep their units.
 - Set `entity_column` for walk-forward validation to exclude IDs seen in each
   test window from its training data. Model cards show the exclusions.
 - Opt into `split_by="period"` to keep each timestamp together in walk-forward

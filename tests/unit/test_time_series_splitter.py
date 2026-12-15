@@ -193,3 +193,41 @@ def test_too_few_distinct_periods_for_folds():
     times = np.repeat(np.arange(5), 100)
     with pytest.raises(ValueError, match="Not enough"):
         list(TimeSeriesSplitter(n_splits=3, gap=1, split_by="period").split(times, groups=times))
+
+
+def test_duration_weekend_and_exact_cutoff():
+    times = pd.bdate_range("2026-01-01", "2026-01-13").to_numpy()
+
+    def ends(gap):
+        cv = TimeSeriesSplitter(n_splits=2, test_size=1, split_by="period", gap=gap)
+        return [(times[tr[-1]], times[te[0]]) for tr, te in cv.split(times, groups=times)]
+
+    # Friday is eligible for Monday. For Tuesday, Monday lies exactly on the cutoff.
+    thu, fri, mon, tue = times[-4:]
+    assert ends("1D") == [(fri, mon), (fri, tue)]
+    assert ends(1) == [(thu, mon), (fri, tue)]
+
+
+@pytest.mark.parametrize("mode", ["row", "period"])
+@pytest.mark.parametrize("expanding", [True, False])
+def test_duration_preserves_windows(mode, expanding):
+    times = pd.bdate_range("2026-01-01", periods=30).repeat([1, 2, 3] * 10).to_numpy()
+
+    def windows(gap):
+        cv = TimeSeriesSplitter(n_splits=3, split_by=mode, expanding_window=expanding, gap=gap)
+        return list(cv.split(times, groups=times))
+
+    actual = windows("36h")
+    assert len(actual) == 3
+    for (train, test), (past, expected) in zip(actual, windows(0), strict=True):
+        np.testing.assert_array_equal(test, expected)
+        cutoff = times[test[0]] - np.timedelta64(36, "h")
+        np.testing.assert_array_equal(train, past[times[past] < cutoff])
+
+
+@pytest.mark.parametrize(
+    "groups", [None, np.arange(12), pd.date_range("2026-01-01", periods=12)[::-1].to_numpy()]
+)
+def test_duration_requires_sorted_timestamps(groups):
+    with pytest.raises(ValueError, match="timestamp"):
+        list(TimeSeriesSplitter(gap="1D").split(np.arange(12), groups=groups))

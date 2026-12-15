@@ -35,7 +35,7 @@ class _AutoXGBBase(BaseEstimator):
         metric: str | None = None,
         time_column: str | None = None,
         n_splits: int = 5,
-        gap: int = 0,
+        gap: int | str = 0,
         test_size: float = 0.2,
         random_seed: int = 42,
         split_by: str = "row",

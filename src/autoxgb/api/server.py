@@ -20,7 +20,7 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from typing import Optional, Dict, Any, List, Literal, Set
 import pandas as pd
 import json
@@ -35,6 +35,7 @@ import threading
 
 # AutoXGBoost imports
 from autoxgb import AutoXGBTrainer
+from autoxgb.validation.splitter import parse_gap
 from autoxgb.assistant import ConversationalAssistant, SuggestionsEngine
 from autoxgb.pipelines import PipelineEngine, PipelineTemplates
 from autoxgb.api.security import (
@@ -213,7 +214,7 @@ def create_app(
         timestamp_column: Optional[str] = None
         split_by: Literal["row", "period"] = "row"
         entity_column: Optional[str] = None
-        gap: int = Field(default=0, ge=0)
+        gap: int | str = 0
         n_trials: int = 50
         test_size: float = 0.2
         horizon: Optional[int] = 30
@@ -564,6 +565,14 @@ def create_app(
     @api.post("/experiments")
     async def create_experiment(request: TrainRequest, background_tasks: BackgroundTasks):
         """Create and start a new experiment."""
+        try:
+            _, duration = parse_gap(request.gap)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if duration is not None and not request.timestamp_column:
+            raise HTTPException(
+                status_code=422, detail="A duration gap requires a timestamp_column"
+            )
         if request.entity_column is not None and (
             not request.timestamp_column
             or request.entity_column in (request.timestamp_column, request.target_column)
@@ -649,7 +658,7 @@ def create_app(
         models_dir_path,
         time_column: Optional[str] = None,
         split_by: str = "row",
-        gap: int = 0,
+        gap: int | str = 0,
         entity_column: Optional[str] = None,
     ):
         """Run training for an experiment (synchronous)."""

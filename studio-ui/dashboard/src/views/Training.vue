@@ -81,13 +81,25 @@
               Each training window excludes IDs found in its test window. The ID is never a feature.
             </p>
             <label class="block text-sm font-medium">
-              Gap ({{ config.splitBy === 'period' ? 'observed timestamps' : 'rows' }})
-              <input v-model.number="config.gap" type="number" min="0" step="1"
+              Gap unit
+              <select v-model="config.gapUnit" class="input mt-2" data-testid="gap-unit">
+                <option value="count">{{ config.splitBy === 'period' ? 'Observed timestamps' : 'Rows' }}</option>
+                <option value="duration">Elapsed time</option>
+              </select>
+            </label>
+            <label class="block text-sm font-medium">
+              Gap
+              <input v-if="config.gapUnit === 'duration'" v-model.trim="config.duration" type="text"
+                placeholder="1D or 36h" class="input mt-2" data-testid="duration-gap" />
+              <input v-else v-model.number="config.gap" type="number" min="0" step="1"
                 class="input mt-2" data-testid="gap" />
             </label>
             <p class="text-xs text-gray-500">
               The gap is left out before each test window and the holdout.
-              <span v-if="config.splitBy === 'period'">
+              <span v-if="config.gapUnit === 'duration'">
+                Use a positive duration such as 1D. Rows exactly on the cutoff are excluded.
+              </span>
+              <span v-else-if="config.splitBy === 'period'">
                 Rows with the same timestamp stay together. Missing dates do not count.
               </span>
             </p>
@@ -289,6 +301,8 @@ const config = reactive({
   entityColumn: null as string | null,
   splitBy: 'row' as 'row' | 'period',
   gap: 0,
+  gapUnit: 'count',
+  duration: '1D',
   horizon: 30,
   frequency: 'D',
   nTrials: 50,
@@ -317,7 +331,9 @@ watch(() => [config.datasetId, config.targetColumn, config.timestampColumn], () 
 })
 
 const canTrain = computed(() => {
-  const validGap = !config.timestampColumn || (Number.isInteger(config.gap) && config.gap >= 0)
+  const validGap = !config.timestampColumn || (config.gapUnit === 'duration'
+    ? config.duration.length > 0
+    : Number.isInteger(config.gap) && config.gap >= 0)
   return config.datasetId && config.targetColumn && config.name && validGap
 })
 
@@ -345,7 +361,7 @@ async function startTraining() {
       timestampColumn: config.timestampColumn || undefined,
       entityColumn: config.timestampColumn ? config.entityColumn ?? undefined : undefined,
       splitBy: config.timestampColumn ? config.splitBy : 'row',
-      gap: config.timestampColumn ? config.gap : 0,
+      gap: config.timestampColumn ? (config.gapUnit === 'duration' ? config.duration : config.gap) : 0,
       nTrials: config.nTrials,
       testSize: config.testSize,
       horizon: config.horizon,
