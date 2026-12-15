@@ -28,6 +28,7 @@ import os
 import shutil
 import uuid
 import sqlite3
+import tempfile
 from contextlib import closing
 from pathlib import Path
 from datetime import datetime, timezone
@@ -37,10 +38,12 @@ import threading
 # AutoXGBoost imports
 from autoxgb import AutoXGBTrainer
 from autoxgb._model_files import SIDECARS
-from autoxgb._studio_data import DATABASE, migrate
+from autoxgb._studio_data import DATABASE, MIGRATIONS, migrate
 from autoxgb.validation.splitter import parse_gap
 from autoxgb.assistant import ConversationalAssistant, SuggestionsEngine
 from autoxgb.pipelines import PipelineEngine, PipelineTemplates
+from autoxgb.api.observability import Metrics, RequestLog, server_error
+from autoxgb.utils.logger import JsonFormatter, json_logging, setup_logger
 from autoxgb.api.security import (
     ALLOWED_HOSTS_ENV,
     CORS_ORIGINS_ENV,
@@ -85,9 +88,21 @@ def create_app(
         allow_methods=["GET", "POST", "PATCH", "DELETE"],
         allow_headers=["*"],
     )
-    # Added last, so it runs first: refuse other origins and foreign Host headers
+    # Refuse other origins and foreign Host headers
     # before CORS handling or any route.
     app.add_middleware(LocalOriginGuard, allowed_origins=origins, allowed_hosts=allowed_hosts)
+
+    logger = setup_logger("autoxgb.studio", stderr=True)
+    metrics = None
+    if os.environ.get("AUTOXGB_METRICS") == "1":
+        try:
+            metrics = Metrics(app)
+        except ModuleNotFoundError as exc:
+            if exc.name != "prometheus_client":
+                raise
+            raise RuntimeError("Install autoxgboost[observability] to enable metrics") from exc
+    app.add_middleware(RequestLog, logger=logger, metrics=metrics)
+    app.add_exception_handler(Exception, server_error)
 
     # Storage paths
     data_path = Path(data_dir).resolve()
@@ -584,7 +599,18 @@ def create_app(
         entity_column: Optional[str] = None,
     ):
         """Run training for an experiment (synchronous)."""
-        conn = get_db_func()
+
+        def transition(status: str) -> None:
+            logger.info("Training %s", status, extra={"job_id": experiment_id})
+            if metrics is not None:
+                metrics.jobs.labels(status).inc()
+
+        transition("running")
+        try:
+            conn = get_db_func()
+        except sqlite3.Error:
+            transition("failed")
+            raise
         c = conn.cursor()
 
         def update_progress(progress: int, message: str, status: str = "running"):
@@ -630,6 +656,8 @@ def create_app(
             )
 
             def on_trial(p: Dict[str, Any]):
+                if metrics is not None and p.get("duration_seconds") is not None:
+                    metrics.trials.observe(p["duration_seconds"])
                 pct = 20 + int(60 * p["trial"] / max(1, p["n_trials"]))
                 best = p.get("best_value")
                 best_txt = f", best {p['metric']} {abs(best):.4f}" if best is not None else ""
@@ -642,7 +670,7 @@ def create_app(
             update_progress(80, "Evaluating model...")
 
             # Get metrics from training_metrics attribute
-            metrics = trainer.training_metrics or {}
+            training_metrics = trainer.training_metrics or {}
 
             # Save model
             model_path = models_dir_path / f"experiment_{experiment_id}.pkl"
@@ -702,7 +730,7 @@ def create_app(
                 WHERE id = ?
             """,
                 (
-                    json.dumps(metrics),
+                    json.dumps(training_metrics),
                     model_path.relative_to(data_path).as_posix(),
                     json.dumps(feature_importance),
                     datetime.now(timezone.utc).isoformat(),
@@ -723,13 +751,15 @@ def create_app(
                     experiment_id,
                     model_path.relative_to(data_path).as_posix(),
                     actual_task,
-                    json.dumps(metrics),
+                    json.dumps(training_metrics),
                 ),
             )
 
             conn.commit()
+            transition("completed")
 
         except Exception as e:
+            transition("failed")
             c.execute(
                 """
                 UPDATE experiments SET status = 'failed', message = ?, progress = 0 WHERE id = ?
@@ -1092,6 +1122,26 @@ def create_app(
     async def health():
         return {"status": "healthy", "service": "autoxgb-api"}
 
+    @app.get("/ready")
+    def ready():
+        """Check storage without creating a missing database or changing its data."""
+        try:
+            with tempfile.NamedTemporaryFile(dir=data_path) as probe:
+                probe.write(b"1")
+                probe.flush()
+        except OSError:
+            raise HTTPException(status_code=503, detail="Data directory unavailable")
+        try:
+            with closing(sqlite3.connect(db_path.as_uri() + "?mode=rw", uri=True, timeout=1)) as db:
+                if db.execute("PRAGMA user_version").fetchone()[0] != len(MIGRATIONS):
+                    raise HTTPException(status_code=503, detail="Studio schema version mismatch")
+                # Exercise a real write transaction without touching any model rows.
+                db.execute("UPDATE models SET id = id WHERE 0")
+                db.rollback()
+        except sqlite3.Error:
+            raise HTTPException(status_code=503, detail="Database unavailable or not writable")
+        return {"status": "ready"}
+
     # Mount API router
     app.include_router(api)
 
@@ -1140,8 +1190,17 @@ def run_server(
         os.environ[CORS_ORIGINS_ENV] = ",".join(validate_origins(cors_origins))
     if not is_loopback_host(host) and ALLOWED_HOSTS_ENV not in os.environ:
         os.environ[ALLOWED_HOSTS_ENV] = "*"
+    from copy import deepcopy
+    from uvicorn.config import LOGGING_CONFIG
+
+    log_config = deepcopy(LOGGING_CONFIG)
+    if json_logging():
+        log_config["formatters"]["default"] = {"()": JsonFormatter}
+        os.environ["AUTOXGB_PROGRESS_BAR"] = "0"
     uvicorn.run(
         "autoxgb.api.server:get_app",
+        log_config=log_config,
+        access_log=False,  # RequestLog uses route templates instead of raw paths and queries.
         factory=True,
         host=host,
         port=port,

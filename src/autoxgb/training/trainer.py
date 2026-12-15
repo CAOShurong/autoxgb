@@ -225,7 +225,7 @@ class AutoXGBTrainer:
             test_size: Fraction of rows or periods held out (the most recent when
                 ``time_column`` is set, a random sample otherwise)
             progress_callback: Called after every Optuna trial with a dict
-                ``{"trial", "n_trials", "best_value", "metric"}``
+                ``{"trial", "n_trials", "best_value", "metric", "duration_seconds"}``
 
         Returns:
             self: Fitted trainer instance
@@ -513,6 +513,9 @@ class AutoXGBTrainer:
                 progress_callback(
                     {
                         "trial": trial.number + 1,
+                        "duration_seconds": (
+                            trial.duration.total_seconds() if trial.duration is not None else None
+                        ),
                         "n_trials": self.n_trials,
                         "best_value": best,
                         "metric": self.optimisation_metric,
