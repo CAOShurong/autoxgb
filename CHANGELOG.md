@@ -16,6 +16,8 @@ package and the command stay `autoxgb`.
   to the data directory on start-up. [Back up before upgrading](docs/upgrading.md).
 
 ### Added
+- Keep [walk-forward scores for every trial](docs/time-series-validation.md#backtest-overfitting)
+  and report the probability of backtest overfitting when the search is large enough.
 - Choose the tree count inside each walk-forward training window with optional
   [early stopping](docs/time-series-validation.md#early-stopping-within-folds).
   The model card records the final count and any skipped inner splits.

@@ -94,6 +94,11 @@ def test_walk_forward_classification(panel):
     assert "date" not in trainer.feature_names
     assert [p["trial"] for p in seen] == [1, 2, 3]
 
+    rows = info["trial_scores"]
+    assert [row["trial_id"] for row in rows] == [0, 1, 2]
+    assert all(row["state"] == "complete" and len(row["scores"]) == 4 for row in rows)
+    assert max(np.mean(row["scores"]) for row in rows) == pytest.approx(wf["mean"]["roc_auc"])
+
     # original labels round-trip
     assert set(trainer.predict(X)) <= {-1, 1}
     assert list(trainer.classes_) == [-1, 1]
@@ -120,6 +125,7 @@ def test_multiclass_string_labels():
     trainer.fit(X, y)
     assert trainer.task == "classification"
     assert trainer.validation_summary()["strategy"] == "random_holdout"
+    assert "trial_scores" not in trainer.validation_summary()
     assert set(trainer.predict(X)) <= {"down", "flat", "up"}
     assert trainer.predict_proba(X).shape[1] == 3
 
@@ -135,6 +141,12 @@ def test_regression_walk_forward():
     trainer.fit(X, y)
     assert trainer.optimisation_metric == "mae"
     assert set(trainer.walk_forward_results["mean"]) >= {"rmse", "mae"}
+    info = trainer.validation_summary()
+    assert info["tuning_metric"] == "mae"
+    assert info["tuning_mean"] == pytest.approx(trainer.walk_forward_results["mean"]["mae"])
+    assert max(np.mean(row["scores"]) for row in info["trial_scores"]) == pytest.approx(
+        -info["tuning_mean"]
+    )
 
 
 def test_random_holdout_is_not_used_for_tuning(monkeypatch):
@@ -452,6 +464,7 @@ def test_purged_fit_uses_only_eligible_rows_and_scores_holdout_once(monkeypatch)
     trainer.fit(frame, frame.x, test_size=6 / 28)
     info = trainer.validation_summary()
     assert info["strategy"] == "purged_kfold"
+    assert "trial_scores" not in info
     # The final two pre-holdout labels reach into the holdout. The remaining 20 rows
     # form four test blocks. For rows 5..9, purge 3,4,10,11 and embargo 12.
     assert fitted[0] == list(range(20))
@@ -595,9 +608,16 @@ def test_pruning_records_fold_means_and_excludes_pruned_trial(panel, monkeypatch
     assert loaded.pruning
     info = loaded.validation_summary()
     assert info["pruned_trials"] == 1
+    assert info["trial_scores"] == [
+        {"trial_id": 0, "state": "complete", "scores": [0.1] * 5},
+        {"trial_id": 1, "state": "pruned", "scores": [0.7, 0.8, 0.9, None, None]},
+    ]
+    assert info["pbo"]["excluded_trials"] == 1
+    assert info["trial_scores"] == trainer.validation_summary()["trial_scores"]
     card = ModelCardGenerator(model_name="test")
     card.add_training_details(n_samples=len(panel), validation_info=info)
     assert "**Pruned trials:** 1" in card.generate()
+    assert "Probability of backtest overfitting" not in card.generate()
 
 
 def test_pruning_is_opt_in(panel, monkeypatch):
@@ -722,3 +742,6 @@ def test_nonfinite_fold_does_not_advance_pruning_warmup(panel, monkeypatch):
     monkeypatch.setattr(trainer, "_score", lambda *args: next(scores))
     trainer.fit(panel.drop(columns="sign"), panel.sign)
     assert decisions == [4]  # three scored folds, one left to skip
+    info = trainer.validation_summary()
+    assert info["trial_scores"][0]["scores"] == [0.4, None, 0.5, 0.6, 0.7]
+    assert info["pbo"]["excluded_trials"] == 1

@@ -229,6 +229,45 @@ records `early_stopping_fallback`. The final fit uses the median of the winning
 trial's valid tree counts (half counts round up), or the cap if none qualify.
 The model card shows that choice and any fallbacks.
 
+## Backtest overfitting
+
+After a walk-forward fit, `trainer.validation_summary()["trial_scores"]` has
+one row per Optuna trial. Each row records `trial_id`, `state` (`complete` or
+`pruned`) and `scores`. Column `i` corresponds to `summary["folds"][i]`, including
+its training and test dates. The scores are the individual objectives Optuna
+maximises, so errors such as MAE are negated. `tuning_mean` is the winning
+mean in the original units of `tuning_metric`. Skipped, non-finite and
+unreached scores are `None`. The summary survives saving and loading the model.
+
+```python
+from autoxgb.validation.overfitting import backtest_overfitting
+
+summary = trainer.validation_summary()
+estimate = backtest_overfitting(summary["trial_scores"])  # also stored in summary["pbo"]
+```
+
+The probability of backtest overfitting (PBO) estimates how often picking
+the best trial on half the tuning blocks gives a below-median result on the
+other half. It uses [combinatorially symmetric cross-validation](https://www.davidhbailey.com/dhbpapers/backtest-prob.pdf)
+on the recorded scores. It never refits a model or uses the final holdout.
+The estimate describes selection within this search. It cannot predict a
+change of regime or replace evaluation on later data.
+
+- Require at least **10 complete trials and 6 folds**. Fewer trials give
+  coarse ranks and six blocks already give only 20 half-splits. Below either
+  threshold, `probability` is `None` and the card omits the estimate.
+- Exclude pruned trials and rows missing any score so every comparison uses
+  the same windows. Pruning preferentially removes weak early performers.
+  The card shows how many trials were excluded because the surviving trials
+  may be unrepresentative.
+- Use one block per fold for even counts up to 12. Otherwise use the largest
+  even count up to 12 that fits, averaging adjacent folds into blocks as
+  evenly as possible, longer blocks first. Seven folds therefore start with
+  one pair followed by five single folds. Each block gets equal weight.
+  This keeps every fold and bounds the calculation at 924 half-splits.
+- Try every half of the blocks, including both directions of each split.
+  Average the results for tied winners. Count a tie at the median as half.
+
 ## Reading the results honestly
 
 `examples/walk_forward_rates.py` builds a weekly panel from three public FRED

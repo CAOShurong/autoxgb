@@ -332,6 +332,15 @@ class ModelCardGenerator:
                 else f"no valid inner splits, using cap of {stopping['cap']}"
             )
             lines.append(f"- **n_estimators chosen by early stopping:** {summary}")
+        pbo = info.get("pbo")
+        if pbo and pbo["probability"] is not None:
+            lines.append(f"- **Tuning mean ({info['tuning_metric']}):** {info['tuning_mean']:.4f}")
+            lines.append(
+                f"- **Probability of backtest overfitting (PBO):** {pbo['probability']:.1%} "
+                f"({pbo['complete_trials']} complete trials, {pbo['excluded_trials']} excluded, "
+                f"{pbo['blocks']} blocks). This estimates how often the best trial on half the "
+                "tuning blocks ranks below the median on the other half."
+            )
         if "pruned_trials" in info:
             lines.append(f"- **Pruned trials:** {info['pruned_trials']}")
         if info.get("entity_column") is not None:
