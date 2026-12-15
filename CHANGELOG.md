@@ -51,6 +51,8 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- A missing time column now raises an error instead of silently switching to
+  a shuffled holdout. The CLI lists the available feature columns (#26).
 - Studio model cards distinguish categorical and numerical input columns from
   features after encoding. New experiments record the fit duration and store
   completion times in UTC. Older cards omit unmeasured durations (#40).

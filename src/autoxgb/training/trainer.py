@@ -82,8 +82,8 @@ class AutoXGBTrainer:
         Args:
             task: Task type - 'classification', 'regression', 'forecasting', or 'auto'
             n_trials: Number of Optuna optimization trials
-            time_column: Column that orders rows in time. When set (and present in X),
-                validation is walk-forward / out-of-time instead of a random split.
+            time_column: Column that orders rows for walk-forward validation. It must
+                be present in X unless an explicit validation set is supplied.
             random_seed: Random seed for reproducibility
             n_splits: Number of expanding-window folds used for walk-forward tuning
             gap: Rows dropped between each train window and the following test
@@ -188,8 +188,8 @@ class AutoXGBTrainer:
         Fit the model with automated preprocessing and hyperparameter optimization.
 
         Args:
-            X: Training features. If ``time_column`` is set it must be a column of X;
-                it is used for ordering only and is not a model feature.
+            X: Training features. If ``time_column`` is set for walk-forward
+                validation, it must be present and is used only for ordering.
             y: Training target
             validation_data: Optional (X_val, y_val) tuple (disables walk-forward)
             test_size: Fraction of rows held out (the most recent rows when
@@ -202,6 +202,12 @@ class AutoXGBTrainer:
         """
         if isinstance(X, np.ndarray):
             X = pd.DataFrame(X, columns=[f"feature_{i}" for i in range(X.shape[1])])
+        time_aware = validation_data is None and self.time_column is not None
+        if time_aware and self.time_column not in X.columns:
+            raise ValueError(
+                f"time_column {self.time_column!r} not found. Available columns: {list(X.columns)}"
+            )
+
         if isinstance(y, np.ndarray):
             y = pd.Series(y, name="target")
         X = X.reset_index(drop=True)
@@ -237,11 +243,6 @@ class AutoXGBTrainer:
         else:
             y_enc = y.astype(float)
 
-        time_aware = (
-            validation_data is None
-            and self.time_column is not None
-            and self.time_column in X.columns
-        )
         folds: List[tuple] = []
 
         if time_aware:
@@ -302,8 +303,6 @@ class AutoXGBTrainer:
                 ],
             }
         elif validation_data is None:
-            if self.time_column is not None and self.time_column in X.columns:
-                X = X.drop(columns=[self.time_column])
             stratify = (
                 y_enc if task == "classification" and y_enc.value_counts().min() >= 2 else None
             )

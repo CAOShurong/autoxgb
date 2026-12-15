@@ -3,8 +3,10 @@
 import numpy as np
 import pandas as pd
 import pytest
+from typer.testing import CliRunner
 
 from autoxgb import AutoXGBTrainer
+from autoxgb.cli.main import app
 
 
 @pytest.fixture
@@ -26,6 +28,47 @@ def panel():
     )
     # shuffle so the trainer has to restore time order itself
     return df.sample(frac=1.0, random_state=1).reset_index(drop=True)
+
+
+def test_missing_time_column_rejects_random_holdout(panel):
+    X = panel[["x1", "x2"]]
+    trainer = AutoXGBTrainer(time_column="date", n_trials=1)
+    with pytest.raises(ValueError, match="time_column 'date' not found.*x1.*x2"):
+        trainer.fit(X, panel["sign"])
+    assert trainer.label_encoder is None
+    assert trainer.preprocessor is None
+
+
+def test_explicit_validation_data_does_not_require_time_column(panel):
+    X, y = panel[["x1", "x2"]], panel["sign"]
+    trainer = AutoXGBTrainer(time_column="date", n_trials=1)
+    trainer.fit(X.iloc[:300], y.iloc[:300], validation_data=(X.iloc[300:], y.iloc[300:]))
+    assert trainer.validation_summary()["strategy"] == "user_validation_set"
+
+
+@pytest.mark.parametrize("time_column", ["nosuch", "sign"])
+def test_cli_missing_time_column_lists_only_features(panel, tmp_path, time_column):
+    data = tmp_path / "sample.csv"
+    panel[["x1", "x2", "sign"]].to_csv(data, index=False)
+    output = tmp_path / "output"
+    result = CliRunner().invoke(
+        app,
+        [
+            "train",
+            str(data),
+            "sign",
+            "--time-column",
+            time_column,
+            "--n-trials",
+            "1",
+            "--output",
+            str(output),
+        ],
+    )
+    assert result.exit_code == 1
+    assert f"Time column '{time_column}' not found" in result.output
+    assert "Available columns: x1, x2" in result.output.splitlines()
+    assert not (output / "model.pkl").exists()
 
 
 def test_walk_forward_classification(panel):

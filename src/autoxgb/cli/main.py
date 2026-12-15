@@ -122,6 +122,15 @@ def train(
     X = df.drop(columns=[target])
     y = df[target]
 
+    if time_column is not None and time_column not in X.columns:
+        console.print(
+            f"✗ Time column {time_column!r} not found in features", style="red", markup=False
+        )
+        console.print(
+            f"Available columns: {', '.join(map(str, X.columns))}", style="dim", markup=False
+        )
+        raise typer.Exit(code=1)
+
     # Initialize trainer
     console.print(
         f"\n[yellow]⚙[/yellow]  Initializing trainer (task={task}, n_trials={n_trials})..."
