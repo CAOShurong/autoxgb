@@ -287,3 +287,37 @@ def test_entity_exclusions_through_mcp(tmp_path, credit_csv):
             assert saved["validation"]["holdout_exclusions"]["excluded_rows"] == 72
 
     anyio.run(run)
+
+
+def test_tool_and_job_logs_exclude_arguments(tmp_path, credit_csv, monkeypatch, capsys):
+    monkeypatch.setenv("AUTOXGB_LOG_FORMAT", "json")
+    ws = Workspace(str(tmp_path / "ws"))
+
+    def fail_training(**kwargs):
+        raise ValueError("private-row")
+
+    monkeypatch.setattr(ws, "train", fail_training)
+    server = create_server(ws)
+
+    async def run():
+        async with in_memory_client(server) as client:
+            return _payload(
+                await client.call_tool(
+                    "train_model",
+                    {"path": str(credit_csv), "target": "private-target", "wait_seconds": 3},
+                )
+            )
+
+    result = anyio.run(run)
+    assert result["status"] == "failed"
+    logs = capsys.readouterr().err
+    assert "private-" not in logs and str(credit_csv) not in logs
+    events = [json.loads(line) for line in logs.splitlines() if line.startswith("{")]
+    assert [e["message"] for e in events] == [
+        "Tool train_model",
+        "Training queued",
+        "Training running",
+        "Training failed",
+    ]
+    assert all(e["job_id"] == result["job_id"] for e in events[1:])
+    assert events[0]["request_id"] and len({e["request_id"] for e in events}) == 1

@@ -16,6 +16,9 @@ package and the command stay `autoxgb`.
   to the data directory on start-up. [Back up before upgrading](docs/upgrading.md).
 
 ### Added
+- Studio adds a storage readiness check, request IDs and opt-in Prometheus
+  metrics. Studio and MCP can emit structured JSON logs for requests and
+  training jobs. See [observability](docs/observability.md).
 - `ConversationalAssistant` can call OpenAI-compatible servers, Azure OpenAI
   and Amazon Bedrock. The `gpt4` and `claude` options now call the selected
   model too. [Choose a model explicitly](docs/integrations.md#conversational-assistant)

@@ -558,26 +558,28 @@ def serve(
         autoxgb serve --port 3001 --reload
         autoxgb serve --cors-origin http://localhost:5173
     """
-    console.print(
-        Panel.fit(
-            "[bold cyan]AutoXGBoost API Server[/bold cyan]\n" "[dim]ML backend for Studio UI[/dim]",
-            border_style="blue",
-        )
-    )
+    from autoxgb.utils.logger import json_logging
 
-    console.print(f"\n[green]✓[/green] Host: {host}")
-    console.print(f"[green]✓[/green] Port: {port}")
-    console.print(f"[green]✓[/green] Data directory: {data_dir}")
-    console.print(f"[green]✓[/green] Auto-reload: {reload}")
-    if cors_origin:
-        console.print(f"[green]✓[/green] Allowed browser origins: {', '.join(cors_origin)}")
-
-    # Create data directory
     data_dir.mkdir(parents=True, exist_ok=True)
+    if not json_logging():
+        console.print(
+            Panel.fit(
+                "[bold cyan]AutoXGBoost API Server[/bold cyan]\n"
+                "[dim]ML backend for Studio UI[/dim]",
+                border_style="blue",
+            )
+        )
 
-    console.print(f"\n[yellow]🚀[/yellow]  Starting server at http://{host}:{port}")
-    console.print("[dim]Press Ctrl+C to stop[/dim]")
-    console.print(f"[dim]API docs available at http://{host}:{port}/docs[/dim]\n")
+        console.print(f"\n[green]✓[/green] Host: {host}")
+        console.print(f"[green]✓[/green] Port: {port}")
+        console.print(f"[green]✓[/green] Data directory: {data_dir}")
+        console.print(f"[green]✓[/green] Auto-reload: {reload}")
+        if cors_origin:
+            console.print(f"[green]✓[/green] Allowed browser origins: {', '.join(cors_origin)}")
+
+        console.print(f"\n[yellow]🚀[/yellow]  Starting server at http://{host}:{port}")
+        console.print("[dim]Press Ctrl+C to stop[/dim]")
+        console.print(f"[dim]API docs available at http://{host}:{port}/docs[/dim]\n")
 
     try:
         from autoxgb.api.server import run_server
