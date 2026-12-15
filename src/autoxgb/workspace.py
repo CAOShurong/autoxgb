@@ -173,6 +173,10 @@ class Workspace:
         cv: str = "walk_forward",
         label_horizon: int = 0,
         embargo: int = 0,
+        pruning: bool = False,
+        n_jobs: int | None = None,
+        device: str | None = None,
+        optuna_jobs: int = 1,
     ) -> dict[str, Any]:
         """Train a model and register it in the workspace. Returns the model record."""
         df = self.load_data(data_path)
@@ -208,6 +212,10 @@ class Workspace:
             cv=cv,
             label_horizon=label_horizon,
             embargo=embargo,
+            pruning=pruning,
+            n_jobs=n_jobs,
+            device=device,
+            optuna_jobs=optuna_jobs,
             random_seed=random_seed,
             n_splits=n_splits,
             gap=gap,

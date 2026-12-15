@@ -159,6 +159,50 @@ See Marcos López de Prado, *Advances in Financial Machine Learning* (Wiley,
 2018), [chapter 7](https://www.oreilly.com/library/view/advances-in-financial/9781119482086/c07.xhtml),
 and the [boundary convention for this implementation](https://github.com/esploro-group/autoxgb/issues/32#issuecomment-7735654192).
 
+## Tuning controls
+
+Each Optuna trial normally fits a model on every usable fold. With
+`pruning=True`, the trainer reports the running mean of the finite tuning
+scores after each scored fold. Losses are negated so higher is always better.
+Optuna's median pruner waits for five completed trials and at least half
+the folds (rounded up) before it can stop a trial. Only completed trials
+can win. The chosen parameters are still evaluated on all usable folds and
+the final fit uses the full training window.
+
+```sh
+autoxgb train panel.csv target --time-column date --n-splits 5 --n-trials 50 \
+    --pruning --n-jobs 2 --device cpu --optuna-jobs 1
+```
+
+Pruning requires a time column and at least two folds. It cannot be used
+with a separate validation set. Early walk-forward folds have less training
+history and noisier scores. A trial that would do well later can be dropped
+early, so compare against an unpruned run. The holdout never enters the pruning
+decision. With pruning enabled, the CLI, model card and
+`trainer.validation_summary()["pruned_trials"]` report how many trials stopped.
+
+The trainer, scikit-learn estimators, workspace and MCP `train_model` accept
+the same four options as Python keywords. The CLI uses hyphens in their names.
+
+- `pruning` defaults to false. It stops a trial between folds, without
+  changing the number of trees within a fit.
+- `n_jobs` sets threads per XGBoost fit. Omitting it keeps XGBoost's default.
+- `optuna_jobs` sets concurrent trials (default 1). Running several multithreaded
+  fits at once can oversubscribe the CPU. Use one thread per fit when running
+  many trials in parallel. Keep trials sequential for reproducible sampling.
+- `device` accepts `cpu` or `cuda`. Omitting it keeps XGBoost's default.
+  Explicit CUDA requests fail before tuning if XGBoost falls back to the CPU.
+
+For a timing comparison, run
+`OMP_NUM_THREADS=1 uv run python scripts/benchmark_tuning.py --n-trials 10 50`.
+The script downloads [UCI credit default](https://archive.ics.uci.edu/dataset/350)
+(Yeh, 2009, CC BY 4.0) at runtime. The rows have no individual timestamps.
+Both modes use the same seeded shuffle and a synthetic ordering column that is
+excluded from the features. The script times `fit` and reports the best
+five-fold tuning ROC AUC and the ROC AUC on the last 20% of that shuffle.
+This measures tuning cost and score changes on a fixed split. It cannot
+estimate performance on future periods.
+
 ## Reading the results honestly
 
 `examples/walk_forward_rates.py` builds a weekly panel from three public FRED

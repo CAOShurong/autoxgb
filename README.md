@@ -77,7 +77,9 @@ across library versions and platforms. `explain` writes SHAP plots and
 > On a shared or busy machine, set `OMP_NUM_THREADS=1` (or another small
 > number) before training. XGBoost starts one OpenMP thread per core by
 > default, and when the cores are already busy even a 20-row training run can
-> take minutes instead of seconds.
+> take minutes instead of seconds. You can also set `--n-jobs 1` for a
+> single training run. See [tuning controls](docs/time-series-validation.md#tuning-controls)
+> for fold pruning, parallel trials and GPU selection.
 
 From Python, with a time column (synthetic data, runs in a few seconds):
 

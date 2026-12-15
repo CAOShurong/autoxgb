@@ -211,6 +211,10 @@ def create_server(
         wait_seconds: float = 0,
         split_by: Literal["row", "period"] = "row",
         entity_column: str | None = None,
+        pruning: bool = False,
+        n_jobs: int | None = None,
+        device: Literal["cpu", "cuda"] | None = None,
+        optuna_jobs: int = 1,
     ) -> dict[str, Any]:
         """Start training an XGBoost model with Optuna hyperparameter search.
 
@@ -225,6 +229,9 @@ def create_server(
           "period" with time_column to keep each observed timestamp together.
         - metric: classification f1_score (default) | roc_auc | accuracy | log_loss;
           regression rmse (default) | mae | r2_score.
+        - pruning: stop weak trials after at least half the tuning folds.
+        - n_jobs: threads per XGBoost model. device: cpu or cuda.
+        - optuna_jobs: concurrent trials (default 1).
         - template: optional domain template name from list_domain_templates.
         """
         params = dict(
@@ -235,6 +242,10 @@ def create_server(
             split_by=split_by,
             entity_column=entity_column,
             n_trials=max(1, min(int(n_trials), 500)),
+            pruning=pruning,
+            n_jobs=n_jobs,
+            device=device,
+            optuna_jobs=optuna_jobs,
             n_splits=n_splits,
             gap=gap,
             test_size=test_size,

@@ -1,15 +1,19 @@
 """Main training class for AutoXGBoost."""
 
+import json
 import pickle
+import warnings
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Union, cast
 
 import numpy as np
+import optuna
 import pandas as pd
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import LabelEncoder
-from xgboost import XGBClassifier, XGBRegressor
+from xgboost import Booster, XGBClassifier, XGBRegressor
+from xgboost.core import XGBoostError
 
 from autoxgb._model_files import read_model, write_model
 from autoxgb.preprocessing.encoder import AutoEncoder
@@ -90,6 +94,10 @@ class AutoXGBTrainer:
         cv: str = "walk_forward",
         label_horizon: int = 0,
         embargo: int = 0,
+        pruning: bool = False,
+        n_jobs: Optional[int] = None,
+        device: Optional[str] = None,
+        optuna_jobs: int = 1,
         **kwargs: Any,
     ) -> None:
         """
@@ -116,6 +124,10 @@ class AutoXGBTrainer:
                 together and counts integer gaps and the holdout fraction in observed periods.
             entity_column: With time_column, exclude training rows whose ID occurs in
                 the following test window. The ID is never used as a feature.
+            pruning: Allow Optuna to stop weak trials after at least half the folds.
+            n_jobs: XGBoost threads per model. None keeps the XGBoost default.
+            device: XGBoost device ("cpu" or "cuda"). None keeps the default.
+            optuna_jobs: Concurrent Optuna trials, independent of XGBoost threads.
             **kwargs: Additional parameters (kept for backwards compatibility)
         """
         self.task = task
@@ -129,6 +141,10 @@ class AutoXGBTrainer:
         self.cv = cv
         self.label_horizon = label_horizon
         self.embargo = embargo
+        self.pruning = pruning
+        self.n_jobs = n_jobs
+        self.device = device
+        self.optuna_jobs = optuna_jobs
         self.metric = metric
         self.kwargs = kwargs
 
@@ -171,6 +187,35 @@ class AutoXGBTrainer:
         if value is None or (isinstance(value, float) and np.isnan(value)):
             return float("-inf")
         return float(value) if name in self._MAXIMISE else -float(value)
+
+    def _resource_params(self) -> Dict[str, Any]:
+        """Validate training resources once, before starting the study."""
+        for name, jobs in (("n_jobs", self.n_jobs), ("optuna_jobs", self.optuna_jobs)):
+            if jobs is not None and jobs != -1 and jobs < 1:
+                raise ValueError(f"{name} must be positive or -1")
+        if self.n_jobs not in (None, 1) and self.optuna_jobs != 1:
+            warnings.warn(
+                "Parallel Optuna trials with multithreaded XGBoost can oversubscribe CPU cores. "
+                "Set n_jobs=1 or optuna_jobs=1.",
+                stacklevel=3,
+            )
+        if self.device not in (None, "cpu", "cuda"):
+            raise ValueError("device must be 'cpu' or 'cuda'")
+        if self.device == "cuda":
+            # XGBoost can silently fall back to CPU even in a CUDA-enabled build.
+            try:
+                probe = Booster(params={"num_feature": 1, "device": "cuda", "verbosity": 0})
+                resolved = json.loads(probe.save_config())["learner"]["generic_param"]["device"]
+            except XGBoostError as exc:
+                raise ValueError("XGBoost could not initialise CUDA") from exc
+            if not resolved.startswith("cuda"):
+                raise ValueError("CUDA is unavailable to XGBoost. Use device='cpu' instead.")
+        params: Dict[str, Any] = {}
+        if self.n_jobs is not None:
+            params["n_jobs"] = self.n_jobs
+        if self.device is not None:
+            params["device"] = self.device
+        return params
 
     def _make_model(self, task: str, params: Dict[str, Any], n_classes: int):
         params = dict(params)
@@ -237,6 +282,11 @@ class AutoXGBTrainer:
             raise ValueError("split_by must be 'row' or 'period'")
         if self.split_by == "period" and validation_data is None and self.time_column is None:
             raise ValueError("split_by='period' requires a time_column")
+        if self.pruning and (not time_aware or self.n_splits < 2):
+            raise ValueError(
+                "pruning requires a time_column, at least two folds and no validation_data"
+            )
+        resources = self._resource_params()
         purged = None
         if self.cv == "purged_kfold":
             if not time_aware:
@@ -479,24 +529,36 @@ class AutoXGBTrainer:
                 )
                 self.validation_info["tuning"] = "holdout"
 
+        warmup = (len(fold_data) + 1) // 2
         optimizer = HyperparameterOptimizer(
             n_trials=self.n_trials,
+            n_jobs=self.optuna_jobs,
+            pruner=optuna.pruners.MedianPruner(n_warmup_steps=warmup) if self.pruning else None,
             random_seed=self.random_seed,
             direction="maximize",
         )
 
         def objective(trial):
             params = optimizer.get_default_search_space(trial, task)
+            params.update(resources)
             if fold_data:
                 scores = []
-                for Xtr, ytr, Xte, yte in fold_data:
+                for step, (Xtr, ytr, Xte, yte) in enumerate(fold_data, start=1):
                     if task == "classification" and ytr.nunique() < 2:
                         continue
                     model = self._make_model(task, params, n_classes)
                     model.fit(Xtr, ytr, verbose=False)
-                    scores.append(self._score(task, self._evaluate(task, model, Xte, yte.values)))
-                finite = [s for s in scores if np.isfinite(s)]
-                return float(np.mean(finite)) if finite else float("-inf")
+                    score = self._score(task, self._evaluate(task, model, Xte, yte.values))
+                    if not np.isfinite(score):
+                        continue
+                    scores.append(score)
+                    if self.pruning:
+                        trial.report(float(np.mean(scores)), step=step)
+                        # Count scored folds, even when earlier folds were unusable.
+                        # A fully evaluated trial should always compete for best.
+                        if len(scores) >= warmup and step < len(fold_data) and trial.should_prune():
+                            raise optuna.TrialPruned()
+                return float(np.mean(scores)) if scores else float("-inf")
             Xtr, ytr, Xte, yte = tune_data
             model = self._make_model(task, params, n_classes)
             model.fit(Xtr, ytr, verbose=False)
@@ -525,7 +587,11 @@ class AutoXGBTrainer:
             callbacks.append(_cb)
 
         best = optimizer.optimize(objective, callbacks=callbacks)
-        fixed: Dict[str, Any] = {"random_state": self.random_seed, "verbosity": 0}
+        if self.pruning and optimizer.study is not None:
+            self.validation_info["pruned_trials"] = len(
+                optimizer.study.get_trials(deepcopy=False, states=(optuna.trial.TrialState.PRUNED,))
+            )
+        fixed: Dict[str, Any] = {"random_state": self.random_seed, "verbosity": 0, **resources}
         if task == "classification":
             fixed.update({"objective": "binary:logistic", "eval_metric": "logloss"})
         else:
@@ -872,6 +938,10 @@ class AutoXGBTrainer:
             "cv": self.cv,
             "label_horizon": self.label_horizon,
             "embargo": self.embargo,
+            "pruning": self.pruning,
+            "n_jobs": self.n_jobs,
+            "device": self.device,
+            "optuna_jobs": self.optuna_jobs,
             "metric": self.metric,
             "optimisation_metric": self.optimisation_metric,
             "walk_forward_results": self.walk_forward_results,
@@ -909,6 +979,10 @@ class AutoXGBTrainer:
             cv=save_dict.get("cv", "walk_forward"),
             label_horizon=save_dict.get("label_horizon", 0),
             embargo=save_dict.get("embargo", 0),
+            pruning=save_dict.get("pruning", False),
+            n_jobs=save_dict.get("n_jobs"),
+            device=save_dict.get("device"),
+            optuna_jobs=save_dict.get("optuna_jobs", 1),
             random_seed=save_dict.get("random_seed", 42),
         )
 
