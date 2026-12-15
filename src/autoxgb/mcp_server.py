@@ -77,7 +77,15 @@ class Job:
             r = self.result
             d["result"] = {
                 k: r.get(k)
-                for k in ("model_id", "name", "task", "metrics", "walk_forward", "validation")
+                for k in (
+                    "model_id",
+                    "name",
+                    "task",
+                    "metrics",
+                    "walk_forward",
+                    "validation",
+                    "manifest",
+                )
             } | {"shap_top_features": (r.get("shap_importance") or [])[:5]}
         return d
 

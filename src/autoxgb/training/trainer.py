@@ -11,6 +11,7 @@ from sklearn.preprocessing import LabelEncoder
 from xgboost import XGBClassifier, XGBRegressor
 
 from autoxgb.preprocessing.encoder import AutoEncoder
+from autoxgb.training.manifest import training_manifest, warn_on_version_change
 from autoxgb.training.optimizer import HyperparameterOptimizer
 from autoxgb.validation.evaluator import ModelEvaluator
 from autoxgb.validation.splitter import (
@@ -134,6 +135,7 @@ class AutoXGBTrainer:
         self.feature_names: Optional[list[str]] = None
         self.best_params: Optional[Dict[str, Any]] = None
         self.training_metrics: Optional[Dict[str, float]] = None
+        self.manifest: dict[str, Any] | None = None
         self.label_encoder: Optional[LabelEncoder] = None
         self.classes_: Optional[np.ndarray] = None
         self.walk_forward_results: Optional[Dict[str, Any]] = None
@@ -262,6 +264,7 @@ class AutoXGBTrainer:
         if isinstance(y, np.ndarray):
             y = pd.Series(y, name="target")
         X = X.reset_index(drop=True)
+        raw_features = X
         y = pd.Series(np.asarray(y), name=getattr(y, "name", "target"))
 
         task = self.task
@@ -549,6 +552,14 @@ class AutoXGBTrainer:
         self.training_metrics = self._evaluate(task, self.model, X_val_encoded, y_val.values)
         self.holdout_features_ = X_val
 
+        # Map the final training rows back to the original inputs, before label
+        # encoding and removal of time/entity columns. Never fingerprint the holdout.
+        positions = order[X_train.index] if time_aware else X_train.index
+        frame = pd.concat([raw_features.iloc[positions], y.iloc[positions]], axis=1)
+        self.manifest = training_manifest(
+            frame, self.random_seed, self.validation_info.get("train_period")
+        )
+
         return self
 
     def _inner_tuning_split(
@@ -777,6 +788,12 @@ class AutoXGBTrainer:
                 }
                 self.training_metrics = dict(self.walk_forward_results["mean"])
 
+        dates = data[timestamp_col]
+        self.manifest = training_manifest(
+            data[[timestamp_col, *(exog_cols or []), target_col]],
+            temporal_kwargs.get("random_state", temporal_kwargs.get("seed")),
+            [_fmt_time(dates.min()), _fmt_time(dates.max())],
+        )
         return self
 
     def predict_temporal(
@@ -835,6 +852,7 @@ class AutoXGBTrainer:
             "feature_names": self.feature_names,
             "best_params": self.best_params,
             "training_metrics": self.training_metrics,
+            "manifest": self.manifest,
             "n_trials": self.n_trials,
             "time_column": self.time_column,
             "random_seed": self.random_seed,
@@ -894,6 +912,9 @@ class AutoXGBTrainer:
         trainer.feature_names = save_dict.get("feature_names")
         trainer.best_params = save_dict.get("best_params")
         trainer.training_metrics = save_dict.get("training_metrics")
+        trainer.manifest = save_dict.get("manifest")
+        if trainer.manifest:
+            warn_on_version_change(trainer.manifest)
         trainer.temporal_forecaster = save_dict.get("temporal_forecaster")
         trainer.is_temporal = save_dict.get("is_temporal", False)
         trainer.label_encoder = save_dict.get("label_encoder")

@@ -159,6 +159,21 @@ the validation scheme and periods, holdout and per-fold metrics, the top
 features by mean |SHAP| on held-out rows, the intended use, and the
 limitations. Pair it with per-row SHAP breakdowns for reason codes.
 
+**Reproducing a fit.** `trainer.manifest` records the UTC fit time, package
+versions, platform, seed, training row count and time range when available.
+The Git commit is the working directory's HEAD at fit time, or null outside
+a checkout. Saving again preserves this record. Loading a model warns on
+major or minor AutoXGBoost or XGBoost version changes. Older models without a
+manifest still load.
+
+The SHA-256 covers the ordered column names and dtypes followed by the
+little-endian row hashes from `pd.util.hash_pandas_object(frame, index=False)`.
+For tabular fits this is the final training window in fit order, with the
+original input columns and target before encoding, excluding holdout and
+gap rows. Temporal forecasts use the input timestamps, exogenous columns
+and target before lag construction. Compare fingerprints with the same
+pandas version. Neither the CSV formatting nor the DataFrame index is used.
+
 **Honest results.** The examples quote only numbers that this code produced,
 including unflattering ones. Predicting the weekly direction of the US 10-year
 yield from its own history scores an out-of-time ROC AUC of **0.5028**. That

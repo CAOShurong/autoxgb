@@ -74,6 +74,7 @@ class ModelCardGenerator:
         validation_strategy: str = "train_test_split",
         test_size: float = 0.2,
         validation_info: Optional[Dict[str, Any]] = None,
+        manifest: Optional[Dict[str, Any]] = None,
     ) -> "ModelCardGenerator":
         """Add training dataset and process details.
 
@@ -84,12 +85,14 @@ class ModelCardGenerator:
             validation_strategy: Validation approach used
             test_size: Proportion of data used for validation
             validation_info: Optional trainer summary with the recorded window boundaries
+            manifest: Reproducibility record captured by the fitted trainer
 
         Returns:
             Self for method chaining
         """
         self.training_details = {
             "n_samples": n_samples,
+            "manifest": manifest,
             "n_features": n_features,
             "training_duration": training_duration,
             "validation_strategy": validation_strategy,
@@ -237,6 +240,8 @@ class ModelCardGenerator:
         # Training Data
         if self.training_details:
             sections.append(self._generate_training_data())
+            if manifest := self.training_details.get("manifest"):
+                sections.append(self._generate_reproducibility(manifest))
 
         # Performance
         if self.performance_metrics:
@@ -340,6 +345,25 @@ class ModelCardGenerator:
             )
         if details["training_duration"] is not None:
             lines.append(f"- **Training Duration:** {details['training_duration']:.2f}s")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _generate_reproducibility(manifest: Dict[str, Any]) -> str:
+        lines = [
+            "## Reproducibility\n",
+            f"- **Trained at (UTC):** {manifest['trained_at']}",
+            f"- **Training rows:** {manifest['n_rows']}",
+            f"- **Training data SHA-256:** `{manifest['data_sha256']}`",
+            f"- **Platform:** {manifest['platform']}",
+        ]
+        if period := manifest.get("time_range"):
+            lines.append(f"- **Training range:** {period[0]} to {period[1]}")
+        if manifest.get("random_seed") is not None:
+            lines.append(f"- **Random seed:** {manifest['random_seed']}")
+        if commit := manifest.get("git_commit"):
+            lines.append(f"- **Git commit:** `{commit}`")
+        for name, version in manifest["versions"].items():
+            lines.append(f"- **{name}:** {version}")
         return "\n".join(lines)
 
     def _generate_performance(self) -> str:
