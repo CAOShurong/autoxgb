@@ -17,6 +17,7 @@ from xgboost.core import XGBoostError
 
 from autoxgb._model_files import read_model, write_model
 from autoxgb.preprocessing.encoder import AutoEncoder
+from autoxgb.training.early_stopping import record_tree_counts, stopping_split
 from autoxgb.training.manifest import training_manifest, warn_on_version_change
 from autoxgb.training.optimizer import HyperparameterOptimizer
 from autoxgb.validation.evaluator import ModelEvaluator
@@ -98,6 +99,7 @@ class AutoXGBTrainer:
         n_jobs: Optional[int] = None,
         device: Optional[str] = None,
         optuna_jobs: int = 1,
+        early_stopping_rounds: int | None = None,
         **kwargs: Any,
     ) -> None:
         """
@@ -128,6 +130,8 @@ class AutoXGBTrainer:
             n_jobs: XGBoost threads per model. None keeps the XGBoost default.
             device: XGBoost device ("cpu" or "cuda"). None keeps the default.
             optuna_jobs: Concurrent Optuna trials, independent of XGBoost threads.
+            early_stopping_rounds: Optional patience for choosing the tree count on
+                a trailing slice inside each walk-forward training window.
             **kwargs: Additional parameters (kept for backwards compatibility)
         """
         self.task = task
@@ -145,6 +149,7 @@ class AutoXGBTrainer:
         self.n_jobs = n_jobs
         self.device = device
         self.optuna_jobs = optuna_jobs
+        self.early_stopping_rounds = early_stopping_rounds
         self.metric = metric
         self.kwargs = kwargs
 
@@ -286,6 +291,15 @@ class AutoXGBTrainer:
             raise ValueError(
                 "pruning requires a time_column, at least two folds and no validation_data"
             )
+        patience = self.early_stopping_rounds
+        if patience is not None:
+            if isinstance(patience, bool) or not isinstance(patience, int) or patience < 1:
+                raise ValueError("early_stopping_rounds must be a positive integer")
+            if not time_aware or self.cv != "walk_forward" or self.n_splits < 2:
+                raise ValueError(
+                    "early_stopping_rounds requires walk-forward folds, a time_column "
+                    "and no validation_data"
+                )
         resources = self._resource_params()
         purged = None
         if self.cv == "purged_kfold":
@@ -511,6 +525,23 @@ class AutoXGBTrainer:
             Xte = enc.transform(X.iloc[te])
             fold_data.append((Xtr, y_enc.iloc[tr], Xte, y_enc.iloc[te]))
 
+        # Inner selectors need their own encoders, fitted before the validation slice.
+        stopping_data = []
+        if patience is not None:
+            for (tr, _), info in zip(folds, self.validation_info["folds"], strict=True):
+                stopping_data.append(
+                    stopping_split(
+                        X.iloc[tr],
+                        y_enc.iloc[tr],
+                        times.iloc[tr],
+                        entities.iloc[tr] if entities is not None else None,
+                        task=task,
+                        split_by=self.split_by,
+                        gap=self.gap,
+                        info=info,
+                    )
+                )
+
         # Without walk-forward folds, tune on an inner split of the training rows
         # so the holdout that is reported is never used to choose hyperparameters.
         tune_data = (X_train_encoded, y_train, X_val_encoded, y_val)
@@ -543,10 +574,22 @@ class AutoXGBTrainer:
             params.update(resources)
             if fold_data:
                 scores = []
+                iterations: list[int | None] = [None] * len(fold_data)
                 for step, (Xtr, ytr, Xte, yte) in enumerate(fold_data, start=1):
                     if task == "classification" and ytr.nunique() < 2:
                         continue
-                    model = self._make_model(task, params, n_classes)
+                    fold_params = params
+                    if stopping_data and (split := stopping_data[step - 1]) is not None:
+                        Xi, yi, Xv, yv = split
+                        selector = self._make_model(
+                            task, {**params, "early_stopping_rounds": patience}, n_classes
+                        )
+                        selector.fit(Xi, yi, eval_set=[(Xv, yv)], verbose=False)
+                        iteration = int(selector.best_iteration)
+                        iterations[step - 1] = iteration
+                        fold_params = {**params, "n_estimators": iteration + 1}
+                    # Refit from scratch on the full outer training window.
+                    model = self._make_model(task, fold_params, n_classes)
                     model.fit(Xtr, ytr, verbose=False)
                     score = self._score(task, self._evaluate(task, model, Xte, yte.values))
                     if not np.isfinite(score):
@@ -558,6 +601,8 @@ class AutoXGBTrainer:
                         # A fully evaluated trial should always compete for best.
                         if len(scores) >= warmup and step < len(fold_data) and trial.should_prune():
                             raise optuna.TrialPruned()
+                if stopping_data:
+                    trial.set_user_attr("best_iterations", iterations)
                 return float(np.mean(scores)) if scores else float("-inf")
             Xtr, ytr, Xte, yte = tune_data
             model = self._make_model(task, params, n_classes)
@@ -598,13 +643,26 @@ class AutoXGBTrainer:
             fixed.update({"objective": "reg:squarederror", "eval_metric": "rmse"})
         self.best_params = {**fixed, **best}
 
+        if patience is not None:
+            assert optimizer.study is not None
+            self.best_params["n_estimators"] = record_tree_counts(
+                self.validation_info,
+                optimizer.study.best_trial.user_attrs["best_iterations"],
+                self.best_params["n_estimators"],
+                patience,
+            )
+
         # Tuning fold metrics for the chosen parameters
         if fold_data:
             fold_metrics = []
             for i, (Xtr, ytr, Xte, yte) in enumerate(fold_data):
                 if task == "classification" and ytr.nunique() < 2:
                     continue
-                model = self._make_model(task, self.best_params, n_classes)
+                fold_params = self.best_params
+                if patience is not None:
+                    trees = self.validation_info["folds"][i]["n_estimators"]
+                    fold_params = {**fold_params, "n_estimators": trees}
+                model = self._make_model(task, fold_params, n_classes)
                 model.fit(Xtr, ytr, verbose=False)
                 m = self._evaluate(task, model, Xte, yte.values)
                 fold_metrics.append({"fold": i, **{k: m[k] for k in _SUMMARY_KEYS[task] if k in m}})
@@ -942,6 +1000,7 @@ class AutoXGBTrainer:
             "n_jobs": self.n_jobs,
             "device": self.device,
             "optuna_jobs": self.optuna_jobs,
+            "early_stopping_rounds": self.early_stopping_rounds,
             "metric": self.metric,
             "optimisation_metric": self.optimisation_metric,
             "walk_forward_results": self.walk_forward_results,
@@ -983,6 +1042,7 @@ class AutoXGBTrainer:
             n_jobs=save_dict.get("n_jobs"),
             device=save_dict.get("device"),
             optuna_jobs=save_dict.get("optuna_jobs", 1),
+            early_stopping_rounds=save_dict.get("early_stopping_rounds"),
             random_seed=save_dict.get("random_seed", 42),
         )
 

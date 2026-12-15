@@ -339,6 +339,7 @@ def test_tuning_controls_through_mcp(tmp_path, credit_csv):
                 "n_jobs": 1,
                 "device": "cpu",
                 "optuna_jobs": 2,
+                "early_stopping_rounds": 4,
                 "wait_seconds": 120,
             }
             job = _payload(await client.call_tool("train_model", params))
@@ -347,6 +348,10 @@ def test_tuning_controls_through_mcp(tmp_path, credit_csv):
             assert saved["best_params"]["n_jobs"] == 1
             assert saved["best_params"]["device"] == "cpu"
             assert saved["validation"]["pruned_trials"] == 0
+            assert (
+                "n_estimators chosen by early stopping"
+                in workspace.model_card(saved["model_id"])["markdown"]
+            )
             assert "**Pruned trials:** 0" in workspace.model_card(saved["model_id"])["markdown"]
 
     anyio.run(run)

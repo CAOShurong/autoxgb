@@ -182,10 +182,12 @@ decision. With pruning enabled, the CLI, model card and
 `trainer.validation_summary()["pruned_trials"]` report how many trials stopped.
 
 The trainer, scikit-learn estimators, workspace and MCP `train_model` accept
-the same four options as Python keywords. The CLI uses hyphens in their names.
+the same options as Python keywords. The CLI uses hyphens in their names.
 
 - `pruning` defaults to false. It stops a trial between folds, without
   changing the number of trees within a fit.
+- `early_stopping_rounds` sets patience within each walk-forward fold.
+  It is off by default. See [early stopping](#early-stopping-within-folds).
 - `n_jobs` sets threads per XGBoost fit. Omitting it keeps XGBoost's default.
 - `optuna_jobs` sets concurrent trials (default 1). Running several multithreaded
   fits at once can oversubscribe the CPU. Use one thread per fit when running
@@ -202,6 +204,30 @@ excluded from the features. The script times `fit` and reports the best
 five-fold tuning ROC AUC and the ROC AUC on the last 20% of that shuffle.
 This measures tuning cost and score changes on a fixed split. It cannot
 estimate performance on future periods.
+
+### Early stopping within folds
+
+Set `early_stopping_rounds=10` (CLI: `--early-stopping-rounds 10`) to stop
+after ten rounds without improvement in XGBoost's validation loss (log loss
+for classification, RMSE for regression). This needs a time column, at least
+two walk-forward folds and no separate validation set.
+
+Each trial uses its `n_estimators` as a cap. The last 20% of each training
+window, rounded to the nearest row or distinct timestamp according to
+`split_by`, selects the tree count. The inner training slice respects the
+same gap and entity exclusions and has its own preprocessor. The trainer then
+refits on the whole training window before scoring the outer test rows.
+Neither those test rows nor the holdout select the tree count. This extra fit
+can cost more on small datasets. Optuna pruning still sees one score per
+scored fold, with the same warm-up.
+
+`trainer.validation_summary()["folds"]` records each zero-based `best_iteration`
+and its tree count (`best_iteration + 1`). If fewer than five units remain,
+the gap or exclusions leave no training rows, a timestamp would span both
+slices, or a classification split lacks classes, the fold uses the cap and
+records `early_stopping_fallback`. The final fit uses the median of the winning
+trial's valid tree counts (half counts round up), or the cap if none qualify.
+The model card shows that choice and any fallbacks.
 
 ## Reading the results honestly
 
