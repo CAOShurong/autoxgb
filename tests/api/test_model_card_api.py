@@ -73,3 +73,31 @@ def test_studio_period_split_and_card(tmp_path):
         assert fold["test_start"] in card
         assert fold["test_end"] in card
     assert all(date in card for date in info["holdout_period"])
+
+
+def test_entity_exclusions_on_studio_card(tmp_path):
+    client = TestClient(create_app(data_dir=str(tmp_path)))
+    csv = "day,account,x,target\n" + "".join(
+        f"{i//4},{i if i%4 else -1},{i},{i%2}\n" for i in range(120)
+    )
+    data = client.post("/api/datasets", files={"file": ("panel.csv", csv, "text/csv")})
+    params = {
+        "dataset_id": data.json()["id"],
+        "target_column": "target",
+        "n_trials": 1,
+        "entity_column": "account",
+    }
+    assert client.post("/api/experiments", json=params).status_code == 422
+    params.update(timestamp_column="day", split_by="period")
+    experiment = client.post("/api/experiments", json=params)
+    url = f"/api/experiments/{experiment.json()['id']}"
+    run = client.get(url).json()
+    assert run["status"] == "completed", run["message"]
+    info = run["config"]["validation"]
+    assert info["holdout_exclusions"] == {"excluded_rows": 24, "excluded_entities": 1}
+    card = client.get(f"{url}/model-card").json()["markdown"]
+    assert "24 training rows" in card
+    for fold in info["folds"]:
+        assert f"{fold['excluded_rows']} training rows" in card
+        assert fold["excluded_entities"] == 1
+    assert card.count("1 distinct ID") == len(info["folds"]) + 1

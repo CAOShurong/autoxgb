@@ -212,6 +212,7 @@ def create_app(
         task: Optional[str] = "auto"
         timestamp_column: Optional[str] = None
         split_by: Literal["row", "period"] = "row"
+        entity_column: Optional[str] = None
         gap: int = Field(default=0, ge=0)
         n_trials: int = 50
         test_size: float = 0.2
@@ -563,6 +564,13 @@ def create_app(
     @api.post("/experiments")
     async def create_experiment(request: TrainRequest, background_tasks: BackgroundTasks):
         """Create and start a new experiment."""
+        if request.entity_column is not None and (
+            not request.timestamp_column
+            or request.entity_column in (request.timestamp_column, request.target_column)
+        ):
+            raise HTTPException(
+                status_code=422, detail="Choose distinct timestamp, entity and target columns"
+            )
         if request.split_by == "period" and not request.timestamp_column:
             raise HTTPException(status_code=422, detail="Period splits require a timestamp_column")
 
@@ -581,6 +589,7 @@ def create_app(
             "test_size": request.test_size,
             "timestamp_column": request.timestamp_column,
             "split_by": request.split_by,
+            "entity_column": request.entity_column,
             "gap": request.gap,
             "horizon": request.horizon,
             "frequency": request.frequency,
@@ -616,6 +625,7 @@ def create_app(
                 models_dir,
                 time_column=request.timestamp_column,
                 split_by=request.split_by,
+                entity_column=request.entity_column,
                 gap=request.gap,
             )
 
@@ -640,6 +650,7 @@ def create_app(
         time_column: Optional[str] = None,
         split_by: str = "row",
         gap: int = 0,
+        entity_column: Optional[str] = None,
     ):
         """Run training for an experiment (synchronous)."""
         conn = get_db_func()
@@ -683,6 +694,7 @@ def create_app(
                 n_trials=n_trials,
                 time_column=time_column or None,
                 split_by=split_by,
+                entity_column=entity_column,
                 gap=gap,
             )
 

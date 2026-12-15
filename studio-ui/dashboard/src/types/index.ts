@@ -25,6 +25,7 @@ export interface Experiment {
   targetColumn: string
   timestampColumn?: string
   splitBy?: 'row' | 'period'
+  entityColumn?: string
   gap?: number
   nTrials: number
   testSize: number
