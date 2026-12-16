@@ -17,6 +17,14 @@ package and the command stay `autoxgb`.
 
 ### Added
 
+- Governed experiments for agent-driven modelling (`autoxgb.governance`): an
+  append-only JSON-lines ledger that counts every fit, trial and leakage check
+  with a data fingerprint, feature list and metrics; a sealed out-of-time holdout
+  that refuses evaluation until a single recorded unseal; pre-fit leakage checks
+  (label copies and proxies, post-dated columns, identifiers, row counters)
+  returned as structured findings; and model cards and inventory records with a
+  governance section. A separate MCP server, `python -m autoxgb.governance.mcp`,
+  exposes them as tools. See `docs/ai-native.md`.
 - Export a workspace model inventory with `autoxgb inventory MODEL_ID --json`,
   `Workspace.inventory` or the `inventory` MCP tool. Workspace monitoring and
   comparisons now save aggregate evidence for the inventory (#122). The export
