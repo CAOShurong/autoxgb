@@ -1,5 +1,6 @@
 """Automated encoding for categorical and numerical features."""
 
+from collections.abc import Collection
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -233,6 +234,24 @@ class AutoEncoder(BaseEstimator, TransformerMixin):
         else:
             return pd.DataFrame(index=X.index)
 
-    def fit_transform(self, X: pd.DataFrame, y: Optional[pd.Series] = None) -> pd.DataFrame:
-        """Fit and transform in one step."""
-        return self.fit(X, y).transform(X)
+    def fit_transform(
+        self,
+        X: pd.DataFrame,
+        y: Optional[pd.Series] = None,
+        *,
+        require_numeric: Collection[str] = (),
+    ) -> pd.DataFrame:
+        """Fit and transform, checking any names that must survive as single numeric columns."""
+        for name in require_numeric:
+            if name not in X:
+                raise ValueError(f"Constrained feature {name!r} not found in training columns")
+            if not X.columns.is_unique and list(X.columns).count(name) != 1:
+                raise ValueError(f"Ambiguous constrained feature {name!r}")
+        encoded = self.fit(X, y).transform(X)
+        for name in require_numeric:
+            if name not in self.numerical_cols_ or self.feature_names_.count(name) != 1:
+                raise ValueError(
+                    f"Constrained feature {name!r} must be a single numeric column in every "
+                    "training window. Categorical and one-hot encoded features are unsupported."
+                )
+        return encoded

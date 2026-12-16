@@ -17,6 +17,8 @@ package and the command stay `autoxgb`.
 
 ### Added
 
+- Set monotone constraints by numeric feature name in the trainer, sklearn
+  estimators, CLI, workspace and MCP. Model cards show the directions (#34).
 - Binary holdout Brier scores and reliability tables. Optional sigmoid or
   isotonic calibration uses walk-forward predictions and survives save/load
   and MLflow export. ONNX rejects calibrated models (#33).

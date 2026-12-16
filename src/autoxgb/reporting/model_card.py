@@ -140,6 +140,7 @@ class ModelCardGenerator:
         numerical_features: Optional[List[str]] = None,
         *,
         encoded: bool = False,
+        monotone_constraints: dict[str, int] | None = None,
     ) -> "ModelCardGenerator":
         """Add feature information.
 
@@ -149,6 +150,7 @@ class ModelCardGenerator:
             categorical_features: Categorical input columns, if known
             numerical_features: Numerical input columns, if known
             encoded: Whether feature_names describes the features after encoding
+            monotone_constraints: Directions keyed by numeric input feature.
 
         Returns:
             Self for method chaining
@@ -160,6 +162,7 @@ class ModelCardGenerator:
             "numerical_features": numerical_features,
             "n_features": len(feature_names) if feature_names is not None else None,
             "encoded": encoded,
+            "monotone_constraints": monotone_constraints,
         }
         return self
 
@@ -541,6 +544,12 @@ class ModelCardGenerator:
         if info["n_features"] is not None:
             label = "Features after encoding" if info["encoded"] else "Total Features"
             sections.append(f"- **{label}:** {info['n_features']}")
+
+        if constraints := info.get("monotone_constraints"):
+            sections.append("\n### Monotone constraints\n")
+            for name, sign in sorted(constraints.items()):
+                direction = "non-decreasing" if sign == 1 else "non-increasing"
+                sections.append(f"- `{name}` ({direction})")
 
         # Top important features
         importance = info.get("feature_importance", {})

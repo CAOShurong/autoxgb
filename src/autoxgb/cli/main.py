@@ -157,6 +157,9 @@ def train(
         help="Metric to optimise: f1_score|roc_auc|accuracy|precision|recall|log_loss "
         "(classification), rmse|mae|mse|r2_score|r2|mape (regression)",
     ),
+    monotone: Optional[List[str]] = typer.Option(
+        None, "--monotone", help="Numeric FEATURE:+1 or FEATURE:-1. Repeat for each feature."
+    ),
     random_seed: int = typer.Option(42, help="Random seed for reproducibility"),
     json_output: bool = typer.Option(False, "--json", help="Emit one JSON result to stdout"),
 ) -> dict[str, Any] | None:
@@ -234,6 +237,15 @@ def train(
             f"Time column {time_column!r} not found in features",
         )
 
+    constraints: dict[str, int] = {}
+    for item in monotone or []:
+        name, _, direction = item.rpartition(":")
+        if not name or direction not in ("+1", "1", "-1") or name in constraints:
+            message = f"Invalid --monotone {item!r}. Use FEATURE:+1 or FEATURE:-1 once per feature."
+            console.print(message)
+            _fail(json_output, "invalid_monotone_constraint", message)
+        constraints[name] = int(direction)
+
     # Initialize trainer
     console.print(
         f"\n[yellow]⚙[/yellow]  Initializing trainer (task={task}, n_trials={n_trials})..."
@@ -249,6 +261,7 @@ def train(
         time_column=time_column,
         split_by=split_by,
         entity_column=entity_column,
+        monotone_constraints=constraints or None,
         cv=cv,
         label_horizon=label_horizon,
         embargo=embargo,
