@@ -1,0 +1,112 @@
+# Reviewing an AutoXGBoost model
+
+Start with the saved model, its Markdown card and a snapshot of the data as
+they were available at prediction time. Which observations selected the model?
+Which measured performance on new data?
+
+This guide uses the headings of sections IV–VI of
+[SR 11-7](https://www.federalreserve.gov/boarddocs/srletters/2011/sr1107a1.pdf)
+to organise the software evidence. [SR 26-2](https://www.federalreserve.gov/supervisionreg/srletters/sr2602.htm)
+superseded that guidance in April 2026. This guide makes no judgement about
+model suitability or regulatory compliance.
+
+## Model development, implementation, and use
+
+- **Inputs.** Check the target, observation time and label horizon.
+  [Workspace](../src/autoxgb/workspace.py) can apply a domain template before
+  training. Check the actual features and fitted parameters. Some settings in
+  the [finance templates](../src/autoxgb/templates/finance.py) have no effect
+  on training ([#12](https://github.com/esploro-group/autoxgb/issues/12)).
+- **Preprocessing.** The [trainer](../src/autoxgb/training/trainer.py) fits
+  an [AutoEncoder](../src/autoxgb/preprocessing/encoder.py) on the training
+  rows of each split. Review the inferred types, imputation, encoding and
+  scaling against the meaning and availability of each input.
+- **Selection.** The [Optuna optimiser](../src/autoxgb/training/optimizer.py)
+  uses a seeded TPE sampler to search tree depth and count, learning rate,
+  sampling fractions and regularisation. Check the objective, trial budget
+  and winning parameters. The trainer refits on the final training window.
+
+## Model validation
+
+Read the [card](../src/autoxgb/reporting/model_card.py) alongside the
+[trainer's validation summary](../src/autoxgb/training/trainer.py) and
+[split definitions](../src/autoxgb/validation/splitter.py).
+
+| Design | What to check |
+| --- | --- |
+| Random holdout | Tuning normally uses an inner split. If `tuning` is `holdout`, the reported rows also selected the model. Reserve independent evaluation data. |
+| User-supplied validation set | The search uses this set for tuning. Evaluate the selected model on separate data. |
+| Walk-forward | Each fold tests later rows. Check gaps, repeated timestamps and entity exclusions. Keep the latest holdout separate from selection. |
+| Purged k-fold | Purging removes overlapping labels and the embargo excludes additional rows. Training can include later observations. Use the out-of-time holdout to assess forward performance. |
+
+For binary classifiers with probabilities, the [evaluator](../src/autoxgb/validation/evaluator.py)
+reports Gini and KS alongside ROC AUC when defined
+([#46](https://github.com/esploro-group/autoxgb/issues/46)). These describe
+separation. Check probabilities against observed rates separately
+([#33](https://github.com/esploro-group/autoxgb/issues/33)).
+
+### Limitations
+
+- **Selection bias.** Choosing the winning trial on the same folds can make
+  its tuning mean optimistic. The [selection study](../research/selection-bias/README.md)
+  compares this mean with performance on later periods. See
+  [#15](https://github.com/esploro-group/autoxgb/issues/15) and
+  [the research question](https://github.com/esploro-group/autoxgb/issues/22).
+- **Search coverage.** The [backtest overfitting estimate](../src/autoxgb/validation/overfitting.py)
+  compares rankings within the recorded walk-forward search. It needs at least
+  ten complete trials and six folds. Check the excluded trial count. A missing
+  estimate gives no evidence of low risk. Even a low estimate cannot predict
+  a change of regime.
+- **Short windows.** [Early stopping](../src/autoxgb/training/early_stopping.py)
+  uses an inner slice of each training window. A short window or missing
+  class can make that slice unusable. That fold uses the tree cap. The final
+  count uses the median of usable counts, or the cap if none qualify.
+- **Explanations.** [Workspace](../src/autoxgb/workspace.py) computes SHAP
+  importance on a sample of held-out rows when available. Check the sample
+  and investigate proxies. Feature contributions alone cannot establish
+  causation or fairness. [BiasAnalyzer](../src/autoxgb/reporting/bias_analyzer.py)
+  needs predictions, outcomes and group data for a separate assessment.
+
+### Reproducing a run
+
+1. Keep the data snapshot, target, feature code, row order, split settings,
+   training command and dependency lock. In the matching checkout run
+   `uv sync --frozen --all-extras` with its [lock file](../uv.lock).
+2. Compare the [fit-time manifest](../src/autoxgb/training/manifest.py)
+   ([#70](https://github.com/esploro-group/autoxgb/issues/70)) with the
+   [trainer's inputs](../src/autoxgb/training/trainer.py). It records versions,
+   platform, UTC time, seed and the working directory's Git commit when available.
+   Its fingerprint covers the ordered training schema, features and labels.
+   Keep a separate record of holdout rows and uncommitted changes.
+3. Keep the model with its [SHA-256 sidecar](../src/autoxgb/_model_files.py)
+   ([#71](https://github.com/esploro-group/autoxgb/issues/71)). This digest
+   identifies the saved bytes. The training fingerprint and file digest answer
+   different questions. Neither reconstructs the input data.
+4. Record the [trainer](../src/autoxgb/training/trainer.py) seed (default 42),
+   `optuna_jobs` and XGBoost `n_jobs`. For a controlled rerun start with one
+   worker each. Parallel trial order can change the [sampler's history](../src/autoxgb/training/optimizer.py).
+   The manifest leaves out BLAS configuration and thread scheduling. Compare
+   split membership, predictions and metrics with agreed tolerances.
+
+Run `uv run python examples/credit_scoring.py --n-trials 3` and open the
+Markdown path printed by [the synthetic example](../examples/credit_scoring.py).
+Locate the fold mean, the out-of-time result and the training fingerprint.
+This run is below the reporting threshold for the overfitting estimate.
+
+## Governance, policies, and controls
+
+The adopting team owns the following work.
+
+- **Conceptual soundness and data suitability.** Document intended use,
+  exclusions, representativeness and feature timing. Compare with a simpler
+  benchmark or challenger on the same untouched data.
+- **Ongoing monitoring.** Set owners, review intervals and escalation criteria.
+  [DriftDetector](../src/autoxgb/mlops/drift_detector.py) can compare reference
+  and current distributions. A scheduled score and feature stability report
+  remains a [separate request](https://github.com/esploro-group/autoxgb/issues/36).
+- **Outcomes analysis.** Once labels mature, compare actual outcomes with
+  predictions by period and group. Record exceptions, review decisions,
+  limits on use and when to retrain or withdraw the model.
+
+The [review discussion](https://github.com/esploro-group/autoxgb/issues/19)
+tracks feedback from domain reviewers.

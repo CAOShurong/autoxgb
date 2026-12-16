@@ -264,8 +264,7 @@ class ModelCardGenerator:
             sections.append(self._generate_bias_analysis())
 
         # Limitations
-        if self.limitations:
-            sections.append(self._generate_limitations())
+        sections.append(self._generate_limitations())
 
         # Ethical Considerations
         if self.ethical_considerations:
@@ -479,12 +478,46 @@ class ModelCardGenerator:
         return "\n".join(sections)
 
     def _generate_limitations(self) -> str:
-        """Generate limitations section."""
-        limitations = "\n".join(f"- {lim}" for lim in self.limitations)
-        return f"""## Limitations
-
-{limitations}
-"""
+        """Keep caller notes and derive caveats from the recorded fit, if available."""
+        notes = self.limitations or [
+            "Check performance again before using the model on a different population or period."
+        ]
+        lines = ["## Limitations", ""]
+        lines.extend(f"- {note}" for note in notes)
+        info = self.training_details.get("validation_info") or {}
+        if info.get("strategy") in ("walk_forward", "purged_kfold"):
+            lines.append(
+                "- Fold metrics are tuning scores. Selecting the best trial can make them "
+                "optimistic. Evaluate the chosen model on the later holdout."
+            )
+        elif info.get("tuning") == "holdout" or info.get("strategy") == "user_validation_set":
+            lines.append(
+                "- The reported validation set was also used for tuning. "
+                "Use separate data to estimate performance."
+            )
+        if (info.get("pbo") or {}).get("probability") is not None:
+            lines.append(
+                "- PBO measures selection within this search. It cannot predict a change "
+                "in the population or market regime."
+            )
+        if any(fold.get("early_stopping_fallback") for fold in info.get("folds", [])):
+            lines.append(
+                "- Folds without a usable early stopping split used the tree cap. "
+                "Check the fallback reasons in the training details."
+            )
+        if self.task_type == "classification":
+            lines.append(
+                "- Classification scores alone do not establish probability calibration. "
+                "Compare predicted probabilities with observed frequencies."
+            )
+        lines.extend(
+            [
+                "",
+                "[Model review and reproducibility]"
+                "(https://github.com/esploro-group/autoxgb/blob/main/docs/model-risk.md)",
+            ]
+        )
+        return "\n".join(lines)
 
     def _generate_ethical_considerations(self) -> str:
         """Generate ethical considerations section."""

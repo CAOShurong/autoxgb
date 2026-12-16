@@ -351,6 +351,7 @@ See [docs/architecture.md](docs/architecture.md).
 
 - [Quickstart](docs/quickstart.md)
 - [Walk-forward validation](docs/time-series-validation.md)
+- [Model review and reproducibility](docs/model-risk.md)
 - [CLI reference](docs/cli-reference.md)
 - [MCP server](docs/mcp.md)
 - [Integrations](docs/integrations.md)
