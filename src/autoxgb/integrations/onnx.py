@@ -31,7 +31,10 @@ def onnx_input(trainer: AutoXGBTrainer, X: pd.DataFrame) -> np.ndarray:
 
 
 def export_onnx(trainer: AutoXGBTrainer, path: str | Path, target_opset: int = 15) -> Path:
-    """Convert ``trainer.model`` to ONNX and write it to ``path``."""
+    """Export the booster to ONNX. Fitted calibration mappings are unsupported."""
+    if trainer.calibrator_ is not None:
+        raise ValueError("ONNX export cannot preserve probability calibration. Use trainer.save().")
+
     from onnxmltools.convert import convert_xgboost
     from onnxmltools.convert.common.data_types import FloatTensorType
 

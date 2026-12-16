@@ -161,6 +161,14 @@ the validation scheme and periods, holdout and per-fold metrics, the top
 features by mean |SHAP| on held-out rows, the intended use, and the
 limitations. Pair it with per-row SHAP breakdowns for reason codes.
 
+**Checking probabilities.** Binary model cards compare predicted and observed
+rates in holdout score bands. For walk-forward models, `calibration="sigmoid"`
+or `calibration="isotonic"` fits a mapping on pooled validation folds. The
+default is off. In `uv run python examples/credit_scoring.py` (12,000 synthetic
+applications, seed 11, 10 trials, four folds split by date), the holdout Brier
+score went from 0.055744 to 0.055908 with sigmoid calibration. Lower is
+better, so it did slightly worse here. [How to read the comparison](docs/model-risk.md#probability-calibration).
+
 **Reproducing a fit.** `trainer.manifest` records the UTC fit time, package
 versions, platform, seed, training row count and time range when available.
 The Git commit is the working directory's HEAD at fit time, or null outside
@@ -285,7 +293,7 @@ are in [docs/mcp.md](docs/mcp.md) and [`mcp/server.json`](mcp/server.json).
 | --- | --- |
 | scikit-learn | `from autoxgb.sklearn import AutoXGBClassifier`: `fit`, `predict_proba`, `classes_`, `clone`-able |
 | MLflow | `log_to_mlflow(trainer, input_example=X.head())` logs params, holdout and `wf_*` per-fold metrics, the model card and a raw-frame pyfunc |
-| ONNX | `export_onnx(trainer, "model.onnx")`; parity with `predict_proba` is tested to 1e-5 |
+| ONNX | `export_onnx(trainer, "model.onnx")` supports uncalibrated models. Calibrated models require native save/load or MLflow. |
 | Jupyter | [`credit_default_walkthrough.ipynb`](examples/notebooks/credit_default_walkthrough.ipynb): UCI credit default → train → SHAP → model card → MLflow → ONNX |
 | OpenAI Agents SDK | [`examples/agents/openai_agents_mcp.py`](examples/agents/openai_agents_mcp.py) |
 | LangChain / LangGraph | [`examples/agents/langchain_mcp.py`](examples/agents/langchain_mcp.py) |

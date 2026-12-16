@@ -17,10 +17,16 @@ from xgboost.core import XGBoostError
 
 from autoxgb._model_files import read_model, write_model
 from autoxgb.preprocessing.encoder import AutoEncoder
+from autoxgb.training.calibration import Calibrator, calibrate, fit_calibrator
 from autoxgb.training.early_stopping import record_tree_counts, stopping_split
 from autoxgb.training.manifest import training_manifest, warn_on_version_change
 from autoxgb.training.optimizer import HyperparameterOptimizer
-from autoxgb.validation.evaluator import ModelEvaluator, alert_budget_metrics, gains_table
+from autoxgb.validation.evaluator import (
+    ModelEvaluator,
+    alert_budget_metrics,
+    calibration_report,
+    gains_table,
+)
 from autoxgb.validation.overfitting import backtest_overfitting
 from autoxgb.validation.splitter import (
     PurgedKFold,
@@ -101,6 +107,7 @@ class AutoXGBTrainer:
         device: Optional[str] = None,
         optuna_jobs: int = 1,
         early_stopping_rounds: int | None = None,
+        calibration: str | None = None,
         **kwargs: Any,
     ) -> None:
         """
@@ -133,6 +140,9 @@ class AutoXGBTrainer:
             optuna_jobs: Concurrent Optuna trials, independent of XGBoost threads.
             early_stopping_rounds: Optional patience for choosing the tree count on
                 a trailing slice inside each walk-forward training window.
+            calibration: Optional "sigmoid" or "isotonic" on pooled walk-forward
+                predictions for binary targets. Below 1,000 rows isotonic falls back
+                to sigmoid. The final holdout is only used for reporting.
             **kwargs: Additional parameters (kept for backwards compatibility)
         """
         self.task = task
@@ -153,6 +163,8 @@ class AutoXGBTrainer:
         self.early_stopping_rounds = early_stopping_rounds
         self.metric = metric
         self.kwargs = kwargs
+        self.calibration = calibration
+        self.calibrator_: Calibrator | None = None
 
         self.model: Optional[Union[XGBClassifier, XGBRegressor]] = None
         self.preprocessor: Optional[AutoEncoder] = None
@@ -241,11 +253,23 @@ class AutoXGBTrainer:
         y_pred = model.predict(X_enc)
         if task == "classification":
             proba = model.predict_proba(X_enc)
+            binary_holdout = model is self.model and proba.shape[1] == 2
+            if binary_holdout:
+                report = self.validation_info.setdefault("calibration", {"method": None})
+                raw = proba[:, 1]
+                self.holdout_gains_ = gains_table(y_enc, raw)
+                report["raw"] = calibration_report(y_enc, raw, self.holdout_gains_)
+                if self.calibrator_ is not None:
+                    proba = self._calibrated_proba(raw)
+                    y_pred = proba.argmax(axis=1)
+                    self.holdout_gains_ = gains_table(y_enc, proba[:, 1])
+                    report["calibrated"] = calibration_report(
+                        y_enc, proba[:, 1], self.holdout_gains_
+                    )
             metrics = evaluator.evaluate(y_enc, y_pred, proba)
-            # Reuse the final holdout predictions, never trial or fold scores.
-            if model is self.model and proba.shape[1] == 2:
+            if binary_holdout:
                 scores = proba[:, 1].astype(float)
-                self.holdout_gains_ = gains_table(y_enc, scores)
+                metrics["brier_score"] = report.get("calibrated", report["raw"])["brier_score"]
                 metrics["classification_threshold"] = 0.5
                 metrics.update(alert_budget_metrics(y_enc, scores))
                 if point := self.validation_info.get("operating_point"):
@@ -297,6 +321,13 @@ class AutoXGBTrainer:
         if isinstance(X, np.ndarray):
             X = pd.DataFrame(X, columns=[f"feature_{i}" for i in range(X.shape[1])])
         time_aware = validation_data is None and self.time_column is not None
+        if self.calibration is not None:
+            if self.calibration not in ("sigmoid", "isotonic"):
+                raise ValueError("calibration must be 'sigmoid', 'isotonic' or None")
+            if not time_aware or self.cv != "walk_forward" or self.n_splits < 2:
+                raise ValueError(
+                    "calibration requires walk-forward folds, a time_column and no validation_data"
+                )
         if self.split_by not in ("row", "period"):
             raise ValueError("split_by must be 'row' or 'period'")
         if self.split_by == "period" and validation_data is None and self.time_column is None:
@@ -377,6 +408,8 @@ class AutoXGBTrainer:
         else:
             y_enc = y.astype(float)
 
+        if self.calibration is not None and n_classes != 2:
+            raise ValueError("calibration requires binary classification")
         if alert_budget is not None and not 0 < alert_budget < 1:
             raise ValueError("alert_budget must be between 0 and 1")
         if n_classes != 2:
@@ -695,7 +728,8 @@ class AutoXGBTrainer:
             )
 
         # Tuning fold metrics for the chosen parameters
-        calibration_scores = None
+        budget_scores = None
+        calibration_folds: list[tuple[np.ndarray, np.ndarray]] = []
         if fold_data:
             fold_metrics = []
             for i, (Xtr, ytr, Xte, yte) in enumerate(fold_data):
@@ -709,8 +743,13 @@ class AutoXGBTrainer:
                 model.fit(Xtr, ytr, verbose=False)
                 m = self._evaluate(task, model, Xte, yte.values)
                 # Score a slice the fold model has never fitted.
-                if alert_budget is not None and i == len(fold_data) - 1:
-                    calibration_scores = model.predict_proba(Xte)[:, 1]
+                last_for_budget = alert_budget is not None and i == len(fold_data) - 1
+                if self.calibration is not None or last_for_budget:
+                    fold_scores = model.predict_proba(Xte)[:, 1]
+                    if self.calibration is not None:
+                        calibration_folds.append((fold_scores, yte.to_numpy()))
+                    if last_for_budget:
+                        budget_scores = fold_scores
                 fold_metrics.append({"fold": i, **{k: m[k] for k in _SUMMARY_KEYS[task] if k in m}})
             if fold_metrics:
                 df_m = pd.DataFrame(fold_metrics).drop(columns=["fold"])
@@ -721,6 +760,14 @@ class AutoXGBTrainer:
                     "std": {k: float(v) for k, v in df_m.std(ddof=0).items()},
                 }
 
+        self.calibrator_ = None
+        if self.calibration is not None:
+            self.calibrator_, self.validation_info["calibration"] = fit_calibrator(
+                self.calibration, calibration_folds
+            )
+            if budget_scores is not None:
+                budget_scores = calibrate(self.calibrator_, budget_scores)
+
         if alert_budget is not None:
             # Never use the final holdout or in-sample scores to set the cutoff.
             source = "last walk-forward fold" if self.cv == "walk_forward" else "last purged fold"
@@ -728,20 +775,19 @@ class AutoXGBTrainer:
                 Xtr, ytr, Xte, _ = tune_data
                 model = self._make_model(task, self.best_params, n_classes)
                 model.fit(Xtr, ytr, verbose=False)
-                calibration_scores = model.predict_proba(Xte)[:, 1]
+                budget_scores = model.predict_proba(Xte)[:, 1]
                 source = "inner training split"
-            if calibration_scores is None or np.ptp(calibration_scores) == 0:
+            if budget_scores is None or np.ptp(budget_scores) == 0:
                 message = "No distinct out-of-fold scores for the alert budget. Using 0.5."
                 self.validation_info["alert_budget_warning"] = message
                 warnings.warn(message, stacklevel=2)
             else:
                 self.validation_info["operating_point"] = {
-                    "threshold": float(
-                        np.quantile(calibration_scores.astype(float), 1 - alert_budget)
-                    ),
+                    "threshold": float(np.quantile(budget_scores.astype(float), 1 - alert_budget)),
                     "budget": alert_budget,
                     "source": source,
-                    "rows": len(calibration_scores),
+                    "rows": len(budget_scores),
+                    "scale": "calibrated" if self.calibrator_ is not None else "raw",
                 }
 
         # Final model on the full training window, evaluated on the holdout
@@ -803,7 +849,11 @@ class AutoXGBTrainer:
         """
         X_encoded = self._encode(X)
         assert self.model is not None  # checked by _encode()
-        predictions = self.model.predict(X_encoded)
+        if self.calibrator_ is None:
+            predictions = self.model.predict(X_encoded)
+        else:
+            raw = self.model.predict_proba(X_encoded)[:, 1]
+            predictions = self._calibrated_proba(raw).argmax(axis=1)
         if self.task == "classification" and self.label_encoder is not None:
             predictions = self.label_encoder.inverse_transform(np.asarray(predictions).astype(int))
         return predictions
@@ -831,7 +881,13 @@ class AutoXGBTrainer:
             raise ValueError("predict_proba only available for classification tasks")
         X_encoded = self._encode(X)
         assert self.model is not None  # checked by _encode()
-        return self.model.predict_proba(X_encoded)
+        proba = self.model.predict_proba(X_encoded)
+        return proba if self.calibrator_ is None else self._calibrated_proba(proba[:, 1])
+
+    def _calibrated_proba(self, scores: np.ndarray) -> np.ndarray:
+        assert self.calibrator_ is not None
+        positive = calibrate(self.calibrator_, scores)
+        return np.column_stack((1 - positive, positive))
 
     def fit_temporal(
         self,
@@ -876,6 +932,8 @@ class AutoXGBTrainer:
             ... )
             >>> forecast = trainer.predict_temporal(steps=30)
         """
+        if self.calibration is not None:
+            raise ValueError("calibration requires binary classification")
         if not TEMPORAL_AVAILABLE:
             raise ImportError(
                 "Temporal forecasting components not available. "
@@ -1055,6 +1113,8 @@ class AutoXGBTrainer:
         # Save everything as a pickle
         save_dict = {
             "model": self.model,
+            "calibration": self.calibration,
+            "calibrator": self.calibrator_,
             "preprocessor": self.preprocessor,
             "task": self.task,
             "feature_names": self.feature_names,
@@ -1112,6 +1172,7 @@ class AutoXGBTrainer:
         trainer = cls(
             task=save_dict["task"],
             n_trials=save_dict.get("n_trials", 100),
+            calibration=save_dict.get("calibration"),
             time_column=save_dict.get("time_column"),
             entity_column=save_dict.get("entity_column"),
             cv=save_dict.get("cv", "walk_forward"),
@@ -1127,6 +1188,7 @@ class AutoXGBTrainer:
 
         # Restore state
         trainer.model = save_dict["model"]
+        trainer.calibrator_ = save_dict.get("calibrator")
         trainer.preprocessor = save_dict["preprocessor"]
         trainer.feature_names = save_dict.get("feature_names")
         trainer.best_params = save_dict.get("best_params")

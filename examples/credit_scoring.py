@@ -12,7 +12,9 @@ What it shows:
 - `time_column="application_date"` gives walk-forward tuning and an
   out-of-time holdout on the most recent applications, which is how a credit
   model is actually used;
-- `metric="log_loss"` optimises the probabilities, not just the ranking;
+- whole application dates stay together in each split
+- a sigmoid maps the out-of-fold scores to probabilities. The holdout
+  compares the Brier score before and after that mapping
 - a per-applicant SHAP breakdown (the basis for reason codes) and a model card.
 
 Protected attributes: none are generated here. With real data, drop them (and
@@ -96,8 +98,10 @@ def main() -> None:
         target="default",
         task="classification",
         time_column="application_date",
+        split_by="period",
         n_splits=4,
         metric="log_loss",
+        calibration="sigmoid",
         n_trials=args.n_trials,
         template="finance_credit_scoring",
     )
@@ -111,6 +115,12 @@ def main() -> None:
     print(f"Walk-forward log loss: {wf['mean']['log_loss']:.4f} (sd {wf['std']['log_loss']:.4f})")
     m = record["metrics"]
     print(f"Out-of-time holdout: ROC AUC {m['roc_auc']:.4f}, log loss {m['log_loss']:.4f}")
+
+    report = record["validation"]["calibration"]
+    print(
+        f"Holdout Brier score: raw {report['raw']['brier_score']:.6f}, "
+        f"sigmoid {report['calibrated']['brier_score']:.6f}"
+    )
 
     print("\nTop features by mean |SHAP|:")
     for item in record["shap_importance"][:6]:

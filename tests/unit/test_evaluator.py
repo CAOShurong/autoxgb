@@ -207,6 +207,9 @@ def test_gains_table_at_holdout_cutoffs():
     assert table["band"].tolist() == [1, 2]
     assert table["count"].tolist() == [10, 10]
     assert table["bads"].tolist() == [8, 2]
+    assert table["mean_score"].tolist() == pytest.approx(
+        [np.sort(scores)[-10:].mean(), np.sort(scores)[:10].mean()]
+    )
     assert table["bad_rate"].tolist() == pytest.approx([0.8, 0.2])
     assert table["cum_bads_pct"].tolist() == pytest.approx([80, 100])
     assert table["cum_goods_pct"].tolist() == pytest.approx([20, 100])

@@ -747,3 +747,71 @@ def test_nonfinite_fold_does_not_advance_pruning_warmup(panel, monkeypatch):
     info = trainer.validation_summary()
     assert info["trial_scores"][0]["scores"] == [0.4, None, 0.5, 0.6, 0.7]
     assert info["pbo"]["excluded_trials"] == 1
+
+
+@pytest.mark.parametrize("method,n", [("sigmoid", 480), ("isotonic", 2000)])
+def test_calibration_uses_only_walk_forward_predictions(method, n, tmp_path):
+    rng = np.random.default_rng(33)
+    x = rng.normal(size=n)
+    X = pd.DataFrame({"day": np.arange(n), "x": x})
+    y = np.where(x + rng.normal(size=n) > 0.3, "yes", "no")
+    split = 4 * n // 5
+    opts = dict(time_column="day", n_trials=1, n_splits=3, gap=2, calibration=method)
+    t = AutoXGBTrainer(**opts).fit(X, y)
+    info = t.validation_summary()
+    report = info["calibration"]
+    assert report["method"] == method
+    assert report["rows"] == sum(f["test_rows"] for f in info["folds"])
+    assert all(f["train_end"] < f["test_start"] < f["test_end"] < split for f in info["folds"])
+    holdout = X.iloc[split:]
+    raw = t.model.predict_proba(t._encode(holdout))[:, 1]
+    prob = t.predict_proba(holdout)
+    assert not np.allclose(prob[:, 1], raw)
+    np.testing.assert_allclose(prob.sum(axis=1), 1)
+    np.testing.assert_array_equal(t.predict(holdout), t.classes_[prob.argmax(axis=1)])
+    for key, p in [("raw", raw), ("calibrated", prob[:, 1])]:
+        truth = y[split:] == "yes"
+        expected = np.mean((p.astype(float) - truth) ** 2)
+        assert report[key]["brier_score"] == pytest.approx(expected)
+        bands = report[key]["bands"]
+        assert sum(b["count"] for b in bands) == len(holdout)
+        assert sum(b["count"] * b["expected"] for b in bands) == pytest.approx(p.sum())
+        assert sum(b["count"] * b["observed"] for b in bands) == pytest.approx(truth.sum())
+        order = np.argsort(-p)
+        start = 0
+        for band in bands:
+            rows = order[start : start + band["count"]]
+            assert band["expected"] == pytest.approx(p[rows].astype(float).mean())
+            assert band["observed"] == pytest.approx(truth[rows].mean())
+            start += band["count"]
+    assert t.training_metrics["brier_score"] == report["calibrated"]["brier_score"]
+    t.save(tmp_path / "model.pkl")
+    loaded = AutoXGBTrainer.load(tmp_path / "model.pkl")
+    np.testing.assert_array_equal(loaded.predict_proba(holdout), prob)
+    # Change labels AND features of every held-out row, then score the original inputs.
+    X2, y2 = X.copy(), y.copy()
+    X2.loc[split:, "x"] += 50
+    y2[split:] = "yes"
+    t2 = AutoXGBTrainer(**opts).fit(X2, y2)
+    np.testing.assert_array_equal(t2.predict_proba(X), t.predict_proba(X))
+
+
+def test_calibration_requires_binary_walk_forward_data(panel):
+    X = panel[["date", "x1"]]
+    with pytest.raises(ValueError, match="calibration"):
+        AutoXGBTrainer(n_trials=1, time_column="date", calibration="auto").fit(X, panel.sign)
+    with pytest.raises(ValueError, match="walk-forward"):
+        AutoXGBTrainer(n_trials=1, calibration="sigmoid").fit(X[["x1"]], panel.sign)
+    with pytest.raises(ValueError, match="binary"):
+        AutoXGBTrainer(n_trials=1, time_column="date", calibration="sigmoid").fit(
+            X, np.arange(len(X)) % 3
+        )
+    with pytest.raises(ValueError, match="walk-forward"):
+        AutoXGBTrainer(
+            n_trials=1, time_column="date", calibration="sigmoid", cv="purged_kfold"
+        ).fit(X, panel.sign)
+    # Both labels in the training prefix, only one in the pooled validation slices.
+    y = np.zeros(len(X), dtype=int)
+    y[X.date.argmin()] = 1
+    with pytest.raises(ValueError, match="both classes"):
+        AutoXGBTrainer(n_trials=1, time_column="date", calibration="sigmoid").fit(X, y)

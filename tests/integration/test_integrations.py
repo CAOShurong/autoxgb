@@ -27,12 +27,16 @@ def fitted():
     return trainer, X, y
 
 
-def test_mlflow_roundtrip(fitted, tmp_path, monkeypatch):
+@pytest.mark.parametrize("calibration", [None, "sigmoid"])
+def test_mlflow_roundtrip(fitted, tmp_path, monkeypatch, calibration):
     monkeypatch.setenv("AUTOXGB_MODEL_SIGNING_KEY", "mlflow-test-only")
     mlflow = pytest.importorskip("mlflow")
     from autoxgb.integrations.mlflow import log_to_mlflow
 
-    trainer, X, _ = fitted
+    trainer, X, y = fitted
+    if calibration:
+        trainer = AutoXGBTrainer(time_column="date", calibration=calibration, n_trials=1).fit(X, y)
+        assert trainer.calibrator_ is not None
     mlflow.set_tracking_uri(f"sqlite:///{tmp_path / 'mlflow.db'}")
     exp_id = mlflow.create_experiment("autoxgb-test", artifact_location=(tmp_path / "art").as_uri())
     with mlflow.start_run(experiment_id=exp_id):
@@ -51,6 +55,7 @@ def test_mlflow_roundtrip(fitted, tmp_path, monkeypatch):
     np.testing.assert_array_equal(np.asarray(model.predict(X)), trainer.predict(X))
     proba = model.predict(X, params={"proba": True})
     assert list(proba.columns) == ["0", "1"]
+    np.testing.assert_allclose(proba.to_numpy(), trainer.predict_proba(X))
 
 
 def test_onnx_parity(fitted, tmp_path):
@@ -65,3 +70,14 @@ def test_onnx_parity(fitted, tmp_path):
     p1 = np.array([p[1] for p in proba]) if isinstance(proba, list) else proba[:, 1]
     np.testing.assert_allclose(p1, trainer.predict_proba(X)[:, 1], atol=1e-5)
     np.testing.assert_array_equal(trainer.classes_[labels], trainer.predict(X))
+
+
+def test_onnx_refuses_to_drop_calibration(fitted, tmp_path):
+    from autoxgb.integrations.onnx import export_onnx
+
+    _, X, y = fitted
+    trainer = AutoXGBTrainer(time_column="date", calibration="sigmoid", n_trials=1).fit(X, y)
+    path = tmp_path / "model.onnx"
+    with pytest.raises(ValueError, match="calibrat"):
+        export_onnx(trainer, path)
+    assert not path.exists()

@@ -92,3 +92,13 @@ def test_clone_keeps_tuning_controls():
     assert fitted.trainer_.validation_summary()["early_stopping"]["rounds"] == 4
     assert fitted.booster_.n_jobs == 1
     assert fitted.booster_.device == "cpu"
+
+
+def test_calibrated_classifier_clone():
+    X, y = _data()
+    X["date"] = np.arange(len(y))
+    clf = clone(AutoXGBClassifier(time_column="date", calibration="sigmoid", n_trials=1))
+    clf.fit(X, y)
+    assert clf.trainer_.calibrator_ is not None
+    np.testing.assert_array_equal(clf.predict_proba(X), clf.trainer_.predict_proba(X))
+    np.testing.assert_array_equal(clf.predict(X), clf.classes_[clf.predict_proba(X).argmax(axis=1)])
