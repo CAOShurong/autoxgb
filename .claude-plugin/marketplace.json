@@ -1,5 +1,5 @@
 {
-  "name": "esploro-autoxgb",
+  "name": "autoxgb",
   "description": "The AutoXGBoost plugin for Claude Code, served from the autoxgb repository itself.",
   "owner": {
     "name": "Esploro Group",

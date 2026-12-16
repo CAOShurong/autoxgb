@@ -80,14 +80,14 @@ From your shell:
 
 ```bash
 claude plugin marketplace add esploro-group/autoxgb
-claude plugin install autoxgb@esploro-autoxgb
+claude plugin install autoxgb@autoxgb
 ```
 
 or inside a session:
 
 ```text
 /plugin marketplace add esploro-group/autoxgb
-/plugin install autoxgb@esploro-autoxgb
+/plugin install autoxgb@autoxgb
 ```
 
 The marketplace is the autoxgb repository itself (`.claude-plugin/marketplace.json`); nothing is
@@ -129,7 +129,7 @@ Codex reads the same marketplace file:
 
 ```bash
 codex plugin marketplace add esploro-group/autoxgb
-codex plugin add autoxgb@esploro-autoxgb
+codex plugin add autoxgb@autoxgb
 ```
 
 This installs both MCP servers and the three skills (listed as `autoxgb:autoxgb-train-governed`
@@ -341,7 +341,7 @@ trainer's own late slice of the development rows, while the out-of-time result i
 Governance section. The run took 17 turns and about a minute.
 
 In Codex, the same plugin installed from a local marketplace (`codex plugin marketplace add
-<clone>`, `codex plugin add autoxgb@esploro-autoxgb`) started both servers, and `codex exec`
+<clone>`, `codex plugin add autoxgb@autoxgb`) started both servers, and `codex exec`
 called `list_governed_experiments` on `autoxgb-governed`. It returned `{"ok": true,
 "experiments": []}`, because Codex did not pass `AUTOXGB_HOME` from the shell to the server (see
 [Codex](#codex)).

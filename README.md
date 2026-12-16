@@ -296,8 +296,8 @@ reviewing a model, and writing its model card. Install AutoXGBoost, then the plu
 ```bash
 uv tool install git+https://github.com/esploro-group/autoxgb
 claude plugin marketplace add esploro-group/autoxgb
-claude plugin install autoxgb@esploro-autoxgb
-# Codex: codex plugin marketplace add esploro-group/autoxgb && codex plugin add autoxgb@esploro-autoxgb
+claude plugin install autoxgb@autoxgb
+# Codex: codex plugin marketplace add esploro-group/autoxgb && codex plugin add autoxgb@autoxgb
 ```
 
 Setup for Codex, Cursor and Gemini CLI, a worked session and troubleshooting are in
