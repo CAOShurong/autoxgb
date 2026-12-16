@@ -64,7 +64,12 @@ class BiasAnalyzer:
         self.bias_metrics: Dict[str, Any] = {}
 
     def holdout_report(
-        self, min_group_size: int = 30, *, positive_label: str = "1", calibrated: bool = False
+        self,
+        min_group_size: int = 30,
+        *,
+        positive_label: str = "1",
+        calibrated: bool = False,
+        operating_threshold: float | None = None,
     ) -> str:
         """Describe a binary holdout using only groups large enough to display."""
         if self.task_type != "classification" or not all(
@@ -87,10 +92,11 @@ class BiasAnalyzer:
             return " ".join(str(value).splitlines()).replace("|", r"\|")
 
         scale = "calibrated" if calibrated else "raw"
+        cutoff = f">= {operating_threshold}" if operating_threshold is not None else "> 0.5"
         lines = [
             "### Holdout group metrics",
             "",
-            f"Positive class: {label(positive_label)} ({scale} probability > 0.5).",
+            f"Positive class: {label(positive_label)} ({scale} probability {cutoff}).",
             f"Groups with fewer than {min_group_size} holdout rows and missing group labels "
             "are excluded from both the tables and comparisons.",
             "Excluding an attribute from training cannot rule out proxies. "

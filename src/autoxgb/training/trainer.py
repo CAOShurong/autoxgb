@@ -868,14 +868,19 @@ class AutoXGBTrainer:
 
             # X_val indexes the sorted frame for a time split, the input for a random split.
             held = order[X_val.index] if time_aware else X_val.index
-            scores = self._probabilities(X_val_encoded)[:, 1]
+            scores = self._probabilities(X_val_encoded)[:, 1].astype(float)
+            # Match predict's inclusive alert cutoff, or argmax's negative tie at 0.5.
+            point = self.validation_info.get("operating_point")
+            threshold = point["threshold"] if point else None
+            positive = scores >= threshold if threshold is not None else scores > 0.5
             assert self.classes_ is not None
             self.holdout_group_report_ = BiasAnalyzer(
-                (scores > 0.5).astype(int), y_val.to_numpy(), evaluation_only.iloc[held]
+                positive.astype(int), y_val.to_numpy(), evaluation_only.iloc[held]
             ).holdout_report(
                 min_group_size,
                 positive_label=str(self.classes_[1]),
                 calibrated=self.calibrator_ is not None,
+                operating_threshold=threshold,
             )
 
         # Fit raw feature bins before imputation, using exactly the final model's rows.

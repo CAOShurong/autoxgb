@@ -77,9 +77,11 @@ evaluation. Prediction needs no group columns. In Python, use
 `Workspace.model_card(model_id)`. For a trainer, pass the group frame separately
 as `fit(X, y, evaluation_only=groups)` with the same index and row order as `X`.
 
-The positive class is the second encoded class. The report counts predictions
-with probability above 0.5 (calibrated when available). For each column, it
-omits missing labels and groups below the minimum **before** any comparison.
+The positive class is the second encoded class. When training chose an alert
+threshold, the report counts scores at or above that threshold on the same
+raw or calibrated scale. Otherwise it counts probabilities above 0.5.
+For each column, it omits missing labels and groups below the minimum
+**before** any comparison.
 
 - [Selection rate](https://fairlearn.org/main/api_reference/generated/fairlearn.metrics.selection_rate.html)
   is the fraction predicted positive. Its

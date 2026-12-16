@@ -176,3 +176,37 @@ def test_cli_records_aggregates_in_report_only(tmp_path):
     assert json.loads(run.stdout)["task"] == "classification"
     assert "alpha_label" in (tmp_path / "training_report.txt").read_text()
     assert b"alpha_label" not in (tmp_path / "model.pkl").read_bytes()
+
+
+@pytest.mark.parametrize("calibration", [None, "sigmoid"])
+def test_holdout_groups_use_the_operating_point(calibration):
+    df = sample()
+    trainer = AutoXGBTrainer(
+        n_trials=1,
+        n_jobs=1,
+        time_column="when",
+        n_splits=2,
+        split_by="period",
+        random_seed=67,
+        calibration=calibration,
+    )
+    trainer.fit(
+        df[["when", "sample", "value"]],
+        df.y,
+        evaluation_only=df[["audit_cohort_marker"]],
+        min_group_size=5,
+        alert_budget=0.02,
+    )
+    point = trainer.validation_info["operating_point"]
+    held = trainer.holdout_features_
+    groups = df.set_index("sample").loc[held["sample"]].audit_cohort_marker.to_numpy()
+    scores = trainer.predict_proba(held)[:, 1].astype(float)
+    flagged = scores >= point["threshold"]
+    assert not np.array_equal(flagged, scores > 0.5)
+    assert flagged.mean() == pytest.approx(point["holdout_alert_rate"])
+    report = trainer.holdout_group_report_
+    for label in ("alpha_label", "beta_label"):
+        keep = groups == label
+        rate = flagged[keep].mean()
+        assert f"| {label} | {keep.sum()} | {rate:.4f} |" in report
+    assert f"{point['scale']} probability >= {point['threshold']}" in report.splitlines()[2]
