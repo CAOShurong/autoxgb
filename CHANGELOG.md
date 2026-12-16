@@ -141,6 +141,8 @@ package and the command stay `autoxgb`.
   It now compares unequal sample sizes instead of silently reporting no drift.
 
 ### Changed
+- Label fold scores used for tuning in model cards, the CLI and Studio, and
+  point readers to the out-of-time holdout for evaluation.
 - `fit_temporal` now scores the most recent walk-forward folds, so reported
   metrics may change when `n_splits` limits the number of folds (#90).
 - The distribution is renamed `autoxgboost` (an `autoxgboost` console script is added).
