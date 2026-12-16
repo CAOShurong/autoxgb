@@ -63,6 +63,96 @@ class BiasAnalyzer:
 
         self.bias_metrics: Dict[str, Any] = {}
 
+    def holdout_report(
+        self,
+        min_group_size: int = 30,
+        *,
+        positive_label: str = "1",
+        calibrated: bool = False,
+        operating_threshold: float | None = None,
+    ) -> str:
+        """Describe a binary holdout using only groups large enough to display."""
+        if self.task_type != "classification" or not all(
+            np.isin(values, [0, 1]).all() for values in (self.predictions, self.true_labels)
+        ):
+            raise ValueError("Holdout group metrics require binary indicators")
+        if not len(self.true_labels) == len(self.predictions) == len(self.sensitive_features):
+            raise ValueError("Group labels and predictions must have matching lengths")
+        if (
+            isinstance(min_group_size, bool)
+            or not isinstance(min_group_size, int)
+            or min_group_size < 2
+        ):
+            raise ValueError("min_group_size must be an integer of at least 2")
+
+        def show(value: float | None) -> str:
+            return "N/A" if value is None else f"{value:.4f}"
+
+        def label(value: Any) -> str:
+            return " ".join(str(value).splitlines()).replace("|", r"\|")
+
+        scale = "calibrated" if calibrated else "raw"
+        cutoff = f">= {operating_threshold}" if operating_threshold is not None else "> 0.5"
+        lines = [
+            "### Holdout group metrics",
+            "",
+            f"Positive class: {label(positive_label)} ({scale} probability {cutoff}).",
+            f"Groups with fewer than {min_group_size} holdout rows and missing group labels "
+            "are excluded from both the tables and comparisons.",
+            "Excluding an attribute from training cannot rule out proxies. "
+            "These disparities do not explain their causes.",
+        ]
+        for column, series in self.sensitive_features.items():
+            lines += [
+                "",
+                f"**{label(column)}**",
+                "",
+                "| Group | Rows | Selection rate | TPR | FPR |",
+                "| --- | ---: | ---: | ---: | ---: |",
+            ]
+            selection: list[float] = []
+            tprs: list[float] = []
+            fprs: list[float] = []
+            for group, pos in series.groupby(series, observed=True, dropna=True).indices.items():
+                if len(pos) < min_group_size:
+                    continue
+                actual = self.true_labels[pos] == 1
+                predicted = self.predictions[pos] == 1
+                rate = float(predicted.mean())
+                tpr = float(predicted[actual].mean()) if actual.any() else None
+                fpr = float(predicted[~actual].mean()) if (~actual).any() else None
+                selection.append(rate)
+                if tpr is not None:
+                    tprs.append(tpr)
+                if fpr is not None:
+                    fprs.append(fpr)
+                lines.append(
+                    f"| {label(group)} | {len(pos)} | {show(rate)} | {show(tpr)} | {show(fpr)} |"
+                )
+
+            ratio = (
+                min(selection) / max(selection) if len(selection) >= 2 and max(selection) else None
+            )
+            tpr_gap = max(tprs) - min(tprs) if len(tprs) >= 2 else None
+            fpr_gap = max(fprs) - min(fprs) if len(fprs) >= 2 else None
+            if not selection:
+                lines.append("\nNo groups met the reporting minimum.")
+            lines += [
+                "",
+                f"Selection-rate ratio: {show(ratio)}. TPR gap: {show(tpr_gap)}. "
+                f"FPR gap: {show(fpr_gap)}.",
+            ]
+        lines += [
+            "",
+            "Selection rate is the predicted-positive share. TPR and FPR restrict that share "
+            "to actual positives and negatives respectively. The ratio is minimum / maximum. "
+            "Gaps are maximum minus minimum. N/A means a zero denominator or fewer than two "
+            "defined rates for a comparison. "
+            "[Selection-rate ratio](https://fairlearn.org/main/api_reference/generated/"
+            "fairlearn.metrics.demographic_parity_ratio.html).",
+        ]
+        return "\n".join(lines)
+
     def analyze(self) -> Dict[str, Any]:
         """Run comprehensive bias analysis.
 

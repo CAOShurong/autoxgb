@@ -6,6 +6,7 @@ with one sub-directory per trained model::
 
     <root>/models/<model_id>/model.pkl      # pickled AutoXGBTrainer
     <root>/models/<model_id>/meta.json      # metrics, walk-forward folds, SHAP
+    <root>/models/<model_id>/model_card.groups.md  # optional aggregate holdout section
     <root>/models/<model_id>/model_card.md  # written by ``model_card()``
 
 Models are only ever loaded from inside the workspace (by id), never from an
@@ -28,7 +29,7 @@ import numpy as np
 import pandas as pd
 
 from autoxgb import __version__
-from autoxgb.training.trainer import AutoXGBTrainer
+from autoxgb.training.trainer import AutoXGBTrainer, split_evaluation_columns
 
 SUPPORTED_SUFFIXES = {".csv", ".parquet", ".pq"}
 
@@ -180,6 +181,8 @@ class Workspace:
         early_stopping_rounds: int | None = None,
         calibration: str | None = None,
         monotone_constraints: dict[str, int] | None = None,
+        evaluation_only_columns: list[str] | None = None,
+        min_group_size: int = 30,
     ) -> dict[str, Any]:
         """Train a model and register it in the workspace. Returns the model record."""
         df = self.load_data(data_path)
@@ -189,6 +192,13 @@ class Workspace:
             raise WorkspaceError(f"Time column {time_column!r} not found")
         df = df.dropna(subset=[target])
 
+        df, groups = split_evaluation_columns(
+            df,
+            evaluation_only_columns,
+            target=target,
+            time_column=time_column,
+            entity_column=entity_column,
+        )
         X = df.drop(columns=[target])
         y = df[target]
 
@@ -234,6 +244,8 @@ class Workspace:
             y,
             test_size=test_size,
             progress_callback=progress_callback,
+            evaluation_only=groups,
+            min_group_size=min_group_size,
             alert_budget=alert_budget,
         )
         duration = time.time() - started
@@ -242,6 +254,12 @@ class Workspace:
         model_dir = self.models_dir / model_id
         model_dir.mkdir(parents=True)
         trainer.save(model_dir / "model.pkl")
+
+        if trainer.holdout_group_report_ is not None:
+            # Keep only the aggregate card section, separate from the model and metadata.
+            (model_dir / "model_card.groups.md").write_text(
+                trainer.holdout_group_report_, encoding="utf-8"
+            )
 
         shap_top = self._shap_importance(trainer, X, top_k=20)
 
@@ -536,6 +554,9 @@ class Workspace:
                 "SHAP values explain the model, not the underlying causal process.",
             ]
         )
+        groups = self._model_dir(model_id) / "model_card.groups.md"
+        if groups.exists():
+            card.add_bias_metrics({"summary": groups.read_text(encoding="utf-8")})
         text = card.generate()
         if shap_imp:
             text = text.replace(

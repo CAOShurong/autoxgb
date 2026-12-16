@@ -49,6 +49,8 @@ a supported subcommand is identified still use Typer’s normal output.
 | `--n-splits` | `5` | Walk-forward folds (only with `--time-column`) |
 | `--gap` | `0` | Rows embargoed between each train window and the test window that follows it |
 | `--metric` | task default | Metric to optimise: `f1_score`, `roc_auc`, `accuracy`, `log_loss` (classification) or `rmse`, `mae`, `r2_score` (regression) |
+| `--evaluation-only` | none | Holdout grouping column to exclude from training. Repeat for each column |
+| `--min-group-size` | 30 | Minimum holdout rows per group for reporting and comparison (at least 2) |
 | `--monotone` | none | Repeat `FEATURE:+1` or `FEATURE:-1` to constrain numeric features by name |
 | `--random-seed` | `42` | Seed for Optuna, the splits and XGBoost |
 
@@ -64,6 +66,37 @@ its mean ± sd, followed by metrics on the out-of-time holdout. See
 [time-series-validation.md](time-series-validation.md).
 
 Set `AUTOXGB_PROGRESS_BAR=0` to turn off Optuna's progress bar, for example in CI logs.
+
+### Holdout group metrics
+
+For binary classification, `--evaluation-only region --min-group-size 30`
+keeps `region` out of feature engineering, encoding and fitting. The training
+report (`training_report.txt`) compares groups on the same holdout used for
+evaluation. Prediction needs no group columns. In Python, use
+`Workspace.train(..., evaluation_only_columns=["region"])` and then
+`Workspace.model_card(model_id)`. For a trainer, pass the group frame separately
+as `fit(X, y, evaluation_only=groups)` with the same index and row order as `X`.
+
+The positive class is the second encoded class. When training chose an alert
+threshold, the report counts scores at or above that threshold on the same
+raw or calibrated scale. Otherwise it counts probabilities above 0.5.
+For each column, it omits missing labels and groups below the minimum
+**before** any comparison.
+
+- [Selection rate](https://fairlearn.org/main/api_reference/generated/fairlearn.metrics.selection_rate.html)
+  is the fraction predicted positive. Its
+  [ratio](https://fairlearn.org/main/api_reference/generated/fairlearn.metrics.demographic_parity_ratio.html)
+  divides the lowest group rate by the highest.
+- [True positive rate](https://fairlearn.org/main/api_reference/generated/fairlearn.metrics.true_positive_rate.html)
+  and [false positive rate](https://fairlearn.org/main/api_reference/generated/fairlearn.metrics.false_positive_rate.html)
+  measure that fraction among actual positives and actual negatives respectively.
+  Each gap is the highest defined group rate minus the lowest.
+- `N/A` indicates a zero denominator or fewer than two defined rates to compare.
+
+The minimum is a reporting choice. Excluding a column does not rule out proxies,
+and these differences cannot establish their cause. Review the report before
+sharing it. It contains group names and aggregate results. The saved model and
+manifest contain no group assignments.
 
 ### Monotone constraints
 

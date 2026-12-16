@@ -157,6 +157,12 @@ def train(
         help="Metric to optimise: f1_score|roc_auc|accuracy|precision|recall|log_loss "
         "(classification), rmse|mae|mse|r2_score|r2|mape (regression)",
     ),
+    evaluation_only: Optional[List[str]] = typer.Option(
+        None,
+        "--evaluation-only",
+        help="Holdout grouping column excluded from training. Repeatable.",
+    ),
+    min_group_size: int = typer.Option(30, min=2, help="Minimum holdout rows per reported group."),
     monotone: Optional[List[str]] = typer.Option(
         None, "--monotone", help="Numeric FEATURE:+1 or FEATURE:-1. Repeat for each feature."
     ),
@@ -171,6 +177,7 @@ def train(
     """
     import pandas as pd
     from autoxgb import AutoXGBTrainer
+    from autoxgb.training.trainer import split_evaluation_columns
     from autoxgb.validation.evaluator import ModelEvaluator
 
     console.print(
@@ -219,6 +226,14 @@ def train(
         _fail(json_output, "target_not_found", f"Target column {target!r} not found in data")
 
     console.print(f"[green]✓[/green] Loaded {len(df)} rows, {len(df.columns)} columns")
+
+    try:
+        df, groups = split_evaluation_columns(
+            df, evaluation_only, target=target, time_column=time_column, entity_column=entity_column
+        )
+    except ValueError as e:
+        typer.echo(str(e), err=True)
+        _fail(json_output, "invalid_evaluation_columns", str(e))
 
     # Prepare features and target
     X = df.drop(columns=[target])
@@ -276,7 +291,9 @@ def train(
     console.print("[dim]This may take a few minutes...[/dim]")
 
     try:
-        trainer.fit(X, y, test_size=test_size)
+        trainer.fit(
+            X, y, test_size=test_size, evaluation_only=groups, min_group_size=min_group_size
+        )
     except Exception as e:
         console.print(f"\n[red]✗[/red] Error during training: {e}")
         _fail(json_output, "training_failed", f"Error during training: {e}")
@@ -355,8 +372,10 @@ def train(
         evaluator.metrics = trainer.training_metrics
         report = evaluator.generate_report()
 
+        if trainer.holdout_group_report_ is not None:
+            report += "\n\n" + trainer.holdout_group_report_
         report_path = output_dir / "training_report.txt"
-        with open(report_path, "w") as f:
+        with open(report_path, "w", encoding="utf-8") as f:
             f.write(report)
 
         console.print(f"[green]✓[/green] Report saved to: {report_path}")

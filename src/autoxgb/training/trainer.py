@@ -68,6 +68,25 @@ except ImportError:
     TEMPORAL_AVAILABLE = False
 
 
+def split_evaluation_columns(
+    frame: pd.DataFrame,
+    columns: list[str] | None,
+    *,
+    target: str,
+    time_column: str | None,
+    entity_column: str | None,
+) -> tuple[pd.DataFrame, pd.DataFrame | None]:
+    """Remove evaluation attributes before any template, encoder or model sees them."""
+    if not columns:
+        return frame, None
+    if isinstance(columns, str) or len(set(columns)) != len(columns):
+        raise ValueError("evaluation_only_columns must be a list of unique names")
+    for name in columns:
+        if name in (target, time_column, entity_column) or name not in frame:
+            raise ValueError(f"Invalid evaluation_only_columns entry: {name!r}")
+    return frame.drop(columns=columns), frame[columns]
+
+
 class AutoXGBTrainer:
     """
     Automated XGBoost trainer with preprocessing and optimization.
@@ -183,6 +202,7 @@ class AutoXGBTrainer:
         self.validation_info: Dict[str, Any] = {}
         self.optimisation_metric: Optional[str] = None
         # Held-out rows (raw features) kept in memory only, for SHAP after fit.
+        self.holdout_group_report_: str | None = None  # Aggregate card text, never serialised.
         self.holdout_features_: Optional[pd.DataFrame] = None
 
         self.holdout_gains_: Optional[pd.DataFrame] = None
@@ -304,6 +324,8 @@ class AutoXGBTrainer:
         test_size: float = 0.2,
         progress_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         alert_budget: Optional[float] = None,
+        evaluation_only: pd.DataFrame | None = None,
+        min_group_size: int = 30,
     ) -> "AutoXGBTrainer":
         """
         Fit the model with automated preprocessing and hyperparameter optimization.
@@ -317,6 +339,9 @@ class AutoXGBTrainer:
                 ``time_column`` is set, a random sample otherwise)
             progress_callback: Called after every Optuna trial with a dict
                 ``{"trial", "n_trials", "best_value", "metric", "duration_seconds"}``
+            evaluation_only: Group columns kept outside X, with the same index and row order.
+                Only supported with an internal binary classification holdout.
+            min_group_size: Minimum holdout rows per group for display and comparison.
             alert_budget: For binary classification, estimate a score cutoff from
                 out-of-fold predictions on the training window only.
 
@@ -392,6 +417,22 @@ class AutoXGBTrainer:
 
         if isinstance(y, np.ndarray):
             y = pd.Series(y, name="target")
+        self.holdout_group_report_ = None
+        if evaluation_only is not None:
+            if validation_data is not None:
+                raise ValueError("evaluation_only requires an internal holdout")
+            if not evaluation_only.index.equals(X.index):
+                raise ValueError("evaluation_only must have the same index and row order as X")
+            if not evaluation_only.columns.is_unique or set(evaluation_only.columns).intersection(
+                X
+            ):
+                raise ValueError("evaluation_only columns must be unique and excluded from X")
+            if (
+                isinstance(min_group_size, bool)
+                or not isinstance(min_group_size, int)
+                or min_group_size < 2
+            ):
+                raise ValueError("min_group_size must be an integer of at least 2")
         X = X.reset_index(drop=True)
         raw_features = X
         y = pd.Series(np.asarray(y), name=getattr(y, "name", "target"))
@@ -426,6 +467,8 @@ class AutoXGBTrainer:
         else:
             y_enc = y.astype(float)
 
+        if evaluation_only is not None and n_classes != 2:
+            raise ValueError("evaluation_only requires binary classification")
         if constraints and n_classes > 2:
             raise ValueError("Monotone constraints require regression or binary classification")
         if self.calibration is not None and n_classes != 2:
@@ -820,6 +863,26 @@ class AutoXGBTrainer:
         self.training_metrics = self._evaluate(task, self.model, X_val_encoded, y_val.values)
         self.holdout_features_ = X_val
 
+        if evaluation_only is not None:
+            from autoxgb.reporting.bias_analyzer import BiasAnalyzer
+
+            # X_val indexes the sorted frame for a time split, the input for a random split.
+            held = order[X_val.index] if time_aware else X_val.index
+            scores = self._probabilities(X_val_encoded)[:, 1].astype(float)
+            # Match predict's inclusive alert cutoff, or argmax's negative tie at 0.5.
+            point = self.validation_info.get("operating_point")
+            threshold = point["threshold"] if point else None
+            positive = scores >= threshold if threshold is not None else scores > 0.5
+            assert self.classes_ is not None
+            self.holdout_group_report_ = BiasAnalyzer(
+                positive.astype(int), y_val.to_numpy(), evaluation_only.iloc[held]
+            ).holdout_report(
+                min_group_size,
+                positive_label=str(self.classes_[1]),
+                calibrated=self.calibrator_ is not None,
+                operating_threshold=threshold,
+            )
+
         # Fit raw feature bins before imputation, using exactly the final model's rows.
         # Numeric flags may have been treated as categorical by the encoder.
         from autoxgb.mlops.drift_detector import numeric_reference
@@ -1015,6 +1078,7 @@ class AutoXGBTrainer:
                 "Please ensure autoxgb.temporal module is installed."
             )
 
+        self.holdout_group_report_ = None
         self.task = "forecasting"
         self.stability_reference = None
         self.is_temporal = True
