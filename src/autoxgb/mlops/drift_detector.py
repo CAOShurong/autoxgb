@@ -397,3 +397,44 @@ class DriftDetector:
             f.write(report)
 
         return output_path
+
+
+def _shares(values: np.ndarray, reference: dict[str, Any]) -> np.ndarray:
+    """Apply the original bins, always reserving the last bucket for missing values."""
+    if not len(values):
+        raise ValueError("Cannot monitor an empty sample")
+    present = values[~np.isnan(values)]
+    if "values" in reference:
+        # Exact matches for low cardinality, plus one bucket for previously unseen values.
+        counts = [int(np.count_nonzero(present == v)) for v in reference["values"]]
+        counts.append(len(present) - sum(counts))
+    else:
+        # Internal cut points only: both tails remain open on future samples.
+        cuts = reference["cuts"]
+        indices = np.searchsorted(cuts, present, side="left")
+        counts = np.bincount(indices, minlength=len(cuts) + 1).tolist()
+    counts.append(len(values) - len(present))
+    return np.asarray(counts, dtype=float) / len(values)
+
+
+def numeric_reference(values: np.ndarray) -> dict[str, Any]:
+    """Store deciles and actual reference shares, never the individual training rows."""
+    present = values[~np.isnan(values)]
+    distinct = pd.unique(present)
+    reference: dict[str, Any]
+    if len(distinct) < 10:
+        reference = {"values": np.sort(distinct).tolist()}
+    else:
+        cuts = np.unique(np.quantile(present, np.arange(1, 10) / 10))
+        reference = {"cuts": cuts[cuts < present.max()].tolist()}
+    reference["shares"] = _shares(values, reference).tolist()
+    return reference
+
+
+def population_stability(reference: dict[str, Any], current: np.ndarray) -> float:
+    """Compare shares in fixed bins, replacing zero shares with 0.0001 before taking logs."""
+    base = np.asarray(reference["shares"])
+    new = _shares(current, reference)
+    base = np.where(base == 0, 1e-4, base)
+    new = np.where(new == 0, 1e-4, new)
+    return float(np.sum((new - base) * np.log(new / base)))

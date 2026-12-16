@@ -331,6 +331,12 @@ class Workspace:
             X = _get_template(meta["template"]).engineer_features(X)
         return X
 
+    def monitor(self, model_id: str, path: str | Path) -> dict[str, Any]:
+        """Compare a full batch with the development sample, without requiring outcomes."""
+        meta = self.get_model(model_id)
+        X = self._features_for(meta, self.load_data(path))
+        return self.load_trainer(model_id).monitor(X)
+
     def predict(
         self,
         model_id: str,

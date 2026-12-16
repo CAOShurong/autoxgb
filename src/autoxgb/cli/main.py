@@ -376,6 +376,31 @@ def train(
     return None
 
 
+@app.command()
+def monitor(
+    model: Path = typer.Argument(..., exists=True, dir_okay=False, help="Trained model (.pkl)"),
+    data: Path = typer.Argument(
+        ..., exists=True, dir_okay=False, help="Current data (CSV/Parquet)"
+    ),
+) -> None:
+    """Print a Markdown stability report for a batch of unlabelled data."""
+    import pandas as pd
+    from autoxgb import AutoXGBTrainer
+
+    try:
+        if data.suffix.lower() == ".csv":
+            frame = pd.read_csv(data)
+        elif data.suffix.lower() in {".parquet", ".pq"}:
+            frame = pd.read_parquet(data)
+        else:
+            raise ValueError("Use a CSV or Parquet file for the current data")
+        report = AutoXGBTrainer.load(model).monitor(frame)
+    except (OSError, ValueError, KeyError) as exc:
+        typer.echo(f"Cannot monitor model: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(report["markdown"], nl=False)
+
+
 @app.command(cls=_JsonUsageCommand)
 @_json_command
 def validate(

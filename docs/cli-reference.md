@@ -7,6 +7,7 @@ autoxgb [--version] COMMAND [ARGS]...
 | Command | What it does |
 | --- | --- |
 | `train` | Preprocess, tune with Optuna, fit XGBoost and save the model and a report |
+| `monitor` | Compare scores and numeric features with their training distributions |
 | `validate` | Score a saved model on new labelled data |
 | `explain` | SHAP summary, importance and waterfall plots for a saved model |
 | `forecast` | Single-series forecasting with automatic lag, rolling and calendar features |
@@ -86,6 +87,31 @@ Use the same key in both environments. A missing signature then stops the
 command unless you pass `--allow-unsigned` for a trusted legacy model.
 Without a key, a missing digest produces a warning. A mismatch always stops
 the command. See [model file checks](../SECURITY.md#checking-a-saved-model).
+
+## `autoxgb monitor MODEL DATA`
+
+```sh
+autoxgb monitor ./output/model.pkl current.csv > stability.md
+```
+
+Give the saved tabular model and a CSV or Parquet file with the input columns.
+No target is needed. For a workspace model, use `Workspace.monitor(model_id, path)`
+or the MCP tool `check_stability` to apply the same template as during training.
+Both return the Markdown plus unrounded Population Stability Index (PSI) values.
+Older models without a saved reference need retraining for monitoring.
+
+Each numeric input and score uses its own deciles from the final training rows,
+excluding the holdout. Repeated cuts collapse and the outer bins extend beyond
+the training range. With fewer than ten distinct values, each gets a bin and
+new values share an unseen bin. Missing values always have a separate bin.
+The score is the positive-class probability for binary models (calibrated if
+enabled), each class probability for multiclass models, or the regression prediction.
+
+PSI sums `(current - reference) * ln(current / reference)` over bin shares,
+replacing zero shares with 0.0001. The 0.10 and 0.25 reference points are
+[conventions](https://doi.org/10.21314/JRMV.2020.227), with no automatic
+pass or fail. A distribution shift does not measure predictive performance.
+That requires observed outcomes.
 
 ## `autoxgb validate DATA_PATH MODEL_PATH TARGET`
 
