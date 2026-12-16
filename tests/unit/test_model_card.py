@@ -1,8 +1,13 @@
 """Unit tests for ModelCardGenerator."""
 
+import json
+
+import numpy as np
+import pandas as pd
 import pytest
 
 from autoxgb.reporting.model_card import ModelCardGenerator
+from autoxgb.workspace import Workspace
 
 
 def test_model_card_initialization():
@@ -343,3 +348,53 @@ def test_selection_and_fallback_caveats_follow_the_recorded_run():
     text = generator.generate()
     assert "within this search" not in text
     assert "tree cap" not in text
+
+
+def test_workspace_score_bands_use_the_final_holdout(tmp_path):
+    # Only the last 20 rows belong to the holdout, with 4 positive labels.
+    x = np.arange(100)
+    labels = np.where(x < 80, x % 2 == 0, x % 5 == 0)
+    df = pd.DataFrame({"day": x, "x": x % 5, "label": np.where(labels, "yes", "no")})
+    data = tmp_path / "panel.csv"
+    df.sample(frac=1, random_state=7).to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+    meta = ws.train(data, "label", time_column="day", n_trials=1, n_splits=2)
+    bands = meta["gains_table"]
+    assert sum(row["count"] for row in bands) == 20
+    assert sum(row["bads"] for row in bands) == 4
+
+    path = ws.models_dir / meta["model_id"] / "meta.json"
+    assert json.loads(path.read_text())["gains_table"] == bands
+    card = ws.model_card(meta["model_id"])["markdown"]
+    assert card.index("## Performance Metrics") < card.index("## Score bands (holdout)")
+    assert "yes" in card.split("## Score bands (holdout)")[1].split("\n## ")[0]
+    assert "Band KS" in card and "10 rows" in card
+
+    # Cards saved before the table was introduced are still readable.
+    del meta["gains_table"]
+    path.write_text(json.dumps(meta))
+    assert "Score bands" not in ws.model_card(meta["model_id"])["markdown"]
+
+
+def test_workspace_score_bands_with_only_positives_in_holdout(tmp_path):
+    x = np.arange(100)
+    data = tmp_path / "one-class.csv"
+    pd.DataFrame({"day": x, "x": x % 5, "y": np.where(x < 80, x % 2, 1)}).to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+    meta = ws.train(data, "y", time_column="day", n_trials=1, n_splits=2)
+    for row in meta["gains_table"]:
+        assert row["ks"] is None and row["cum_goods_pct"] is None
+        assert row["bad_rate"] == 1
+    card = ws.model_card(meta["model_id"])["markdown"]
+    assert "| 100.0% | N/A | N/A |" in card
+
+
+@pytest.mark.parametrize("task", ["regression", "multiclass"])
+def test_workspace_omits_score_bands_for_nonbinary_targets(tmp_path, task):
+    x = np.arange(120)
+    data = tmp_path / "data.csv"
+    pd.DataFrame({"x": x, "y": x / 10 if task == "regression" else x % 3}).to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+    meta = ws.train(data, "y", n_trials=1)
+    assert "gains_table" not in meta
+    assert "Score bands" not in ws.model_card(meta["model_id"])["markdown"]
