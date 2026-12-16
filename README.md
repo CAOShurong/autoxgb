@@ -287,6 +287,43 @@ reports progress such as `trial 3/10, best roc_auc 0.5415`. Configs for VS Code
 and HTTP, the safety model (workspace, allowlist) and the registry metadata
 are in [docs/mcp.md](docs/mcp.md) and [`mcp/server.json`](mcp/server.json).
 
+## Using autoxgb from an AI agent
+
+An agent can fit hundreds of models in an afternoon and report the best
+validation score. `autoxgb.governance` keeps that search honest. It counts every
+fit in an experiment ledger, blocks fits that leak, and keeps the out-of-time
+holdout sealed until it is unsealed once for the chosen model. Refusals are
+structured (`error.code`, `error.next_actions`), so the agent can fix the problem
+itself.
+
+```python
+from autoxgb.governance import GovernedExperiment, LeakageError
+
+exp = GovernedExperiment.start(
+    "loans.csv", "default", time_column="application_date", holdout_start="2024-01-01"
+)
+try:
+    fit = exp.fit(n_trials=10)
+except LeakageError as err:             # e.g. a post-dated or label-derived column
+    print(err.to_dict()["error"])       # code LEAKAGE_DETECTED, findings, columns_to_drop
+    fit = exp.fit(n_trials=10, drop_columns=err.report.columns_to_drop)
+exp.unseal(fit["model_id"], reason="best walk-forward AUC")  # once; a second call is refused
+exp.model_card(fit["model_id"])         # card + inventory record with fit and trial counts
+```
+
+The same loop is available as MCP tools (`start_experiment`, `check_leakage`,
+`fit`, `experiment_report`, `unseal_holdout`, `model_card`) from
+`python -m autoxgb.governance.mcp`, which shares the workspace with
+`autoxgb mcp`. The CLI's `train`, `validate`, `forecast`, `compare` and
+`inventory` commands take `--json`.
+[`llms.txt`](llms.txt) gives agents a map of the docs, and
+[docs/ai-native.md](docs/ai-native.md) has the design and the roadmap.
+
+The leakage checks are heuristics. They catch label copies, strong
+single-column proxies, post-dated columns, identifiers and row counters. They
+cannot detect a feature that was computed with future information upstream
+([#21](https://github.com/esploro-group/autoxgb/issues/21)).
+
 ## Integrations
 
 | | Example |
@@ -362,6 +399,7 @@ See [docs/architecture.md](docs/architecture.md).
 - [Model review and reproducibility](docs/model-risk.md)
 - [CLI reference](docs/cli-reference.md)
 - [MCP server](docs/mcp.md)
+- [AI-native modelling: ledger, sealed holdout, leakage checks](docs/ai-native.md)
 - [Integrations](docs/integrations.md)
 - [Data handling](docs/data-handling.md)
 - [Versioning and compatibility](docs/versioning.md)

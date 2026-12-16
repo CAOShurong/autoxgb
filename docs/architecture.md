@@ -47,6 +47,7 @@ flowchart LR
 | `integrations/` | MLflow and ONNX |
 | `workspace.py` | File-based model store used by the MCP server: `models/<id>/model.pkl`, `meta.json`, `model_card.md` |
 | `mcp_server.py` | MCP tools, resources and prompt, and a background job manager for training |
+| `governance/` | Governed experiments: ledger, sealed out-of-time holdout, leakage checks, governed MCP tools ([AI-native](ai-native.md)) |
 | `api/server.py` | Studio REST API. Training runs as FastAPI background tasks and reports per-trial progress |
 | `datasets.py` | Downloaders for public data (UCI credit default, FRED Treasury yields) |
 

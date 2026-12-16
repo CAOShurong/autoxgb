@@ -4,6 +4,9 @@ This is a list of directions, not commitments. Issues and pull requests are welc
 
 ## Near term
 
+- AI-native, governed modelling for agents: an experiment ledger, a sealed
+  out-of-time holdout and structured leakage checks. The first slice is in
+  `autoxgb.governance`; the plan and issues are in [ai-native.md](ai-native.md).
 - Publish to PyPI as `autoxgboost` (packaging and the trusted-publishing
   release workflow are in place), then list the MCP server in the official MCP
   registry (`mcp/server.json` is ready).
