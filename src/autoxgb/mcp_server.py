@@ -218,6 +218,8 @@ def create_server(
         optuna_jobs: int = 1,
         early_stopping_rounds: int | None = None,
         monotone_constraints: dict[str, StrictInt] | None = None,
+        evaluation_only_columns: list[str] | None = None,
+        min_group_size: StrictInt = 30,
     ) -> dict[str, Any]:
         """Start training an XGBoost model with Optuna hyperparameter search.
 
@@ -234,6 +236,8 @@ def create_server(
           regression rmse (default) | mae | r2_score.
         - pruning: stop weak trials after at least half the tuning folds.
         - early_stopping_rounds: positive patience within each walk-forward fold.
+        - evaluation_only_columns: excluded before training. Show binary holdout group
+          metrics on the model card for groups with at least min_group_size rows.
         - monotone_constraints: numeric feature names mapped to 1 (non-decreasing)
           or -1 (non-increasing).
         - n_jobs: threads per XGBoost model. device: cpu or cuda.
@@ -253,6 +257,8 @@ def create_server(
             device=device,
             optuna_jobs=optuna_jobs,
             early_stopping_rounds=early_stopping_rounds,
+            evaluation_only_columns=evaluation_only_columns,
+            min_group_size=min_group_size,
             monotone_constraints=monotone_constraints,
             n_splits=n_splits,
             gap=gap,
@@ -343,7 +349,8 @@ def create_server(
     ) -> dict[str, Any]:
         """Generate a Markdown model card (data, validation scheme, holdout and
         walk-forward metrics, SHAP features, hyperparameters, limitations) and save it
-        next to the model. Returns the markdown and its path."""
+        next to the model. Includes any aggregate holdout group report requested
+        during training. Returns the markdown and its path."""
         return ws.model_card(model_id, intended_use=intended_use, limitations=limitations)
 
     @mcp.resource("autoxgb://models", mime_type="application/json")

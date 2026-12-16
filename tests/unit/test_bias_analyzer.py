@@ -403,3 +403,34 @@ def test_regression_overall_score_uses_only_regression_ratios():
     )
     score = analyzer._calculate_overall_fairness_score({"mae_ratio": 0.5, "rmse_ratio": 0.5})
     assert score == pytest.approx(50.0)
+
+
+def test_holdout_report_filters_before_comparing_and_handles_absent_classes():
+    # The omitted group has the highest selection rate. It must not set the denominator.
+    groups = pd.DataFrame({"region": ["a"] * 4 + ["b"] * 4 + ["hidden"] * 3 + [None]})
+    truth = np.array([1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 1, 0])
+    pred = np.array([1, 0, 0, 0, 1, 1, 1, 0, 1, 1, 1, 1])
+    report = BiasAnalyzer(pred, truth, groups).holdout_report(min_group_size=4)
+    assert "hidden" not in report
+    assert "| a | 4 | 0.2500 | 0.5000 | 0.0000 |" in report
+    assert "| b | 4 | 0.7500 | 1.0000 | 0.5000 |" in report
+    assert "Selection-rate ratio: 0.3333" in report
+    assert "TPR gap: 0.5000" in report and "FPR gap: 0.5000" in report
+
+    truth[4:8] = 0
+    report = BiasAnalyzer(pred, truth, groups).holdout_report(min_group_size=4)
+    assert "| b | 4 | 0.7500 | N/A | 0.7500 |" in report
+    assert "TPR gap: N/A" in report
+    assert "FPR gap: 0.7500" in report
+
+
+def test_holdout_report_suppresses_comparison_group_and_undefined_ratios():
+    groups = pd.DataFrame({"attribute": ["large"] * 5 + ["tiny"] * 4})
+    zeros = np.zeros(9, dtype=int)
+    analyzer = BiasAnalyzer(zeros, zeros, groups)
+    report = analyzer.holdout_report(min_group_size=5)
+    assert "| large | 5 |" in report and "tiny" not in report
+    assert "Selection-rate ratio: N/A" in report
+    assert "FPR gap: N/A" in report
+    assert "Selection-rate ratio: N/A" in analyzer.holdout_report(min_group_size=4)
+    assert "| large |" not in analyzer.holdout_report(min_group_size=6)

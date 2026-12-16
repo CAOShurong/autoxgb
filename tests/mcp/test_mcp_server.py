@@ -398,3 +398,35 @@ def test_monotone_constraints_on_model_card(tmp_path, credit_csv):
             assert "`utilization_rate` (non-decreasing)" in features
 
     anyio.run(run)
+
+
+def test_evaluation_only_mcp_card(tmp_path, credit_csv):
+    async def run():
+        async with in_memory_client(create_server(Workspace(tmp_path / "ws"))) as c:
+            job = _payload(
+                await c.call_tool(
+                    "train_model",
+                    {
+                        "path": str(credit_csv),
+                        "target": "default",
+                        "time_column": "application_date",
+                        "evaluation_only_columns": ["region"],
+                        "min_group_size": 8,
+                        "n_trials": 1,
+                        "wait_seconds": 120,
+                    },
+                )
+            )
+            assert job["status"] == "completed"
+            saved = _payload(
+                await c.call_tool("get_model", {"model_id": job["result"]["model_id"]})
+            )
+            assert "region" not in saved["input_columns"]
+            card = _payload(
+                await c.call_tool("generate_model_card", {"model_id": job["result"]["model_id"]})
+            )
+            assert "Holdout group metrics" in card["markdown"]
+            assert "fewer than 8" in card["markdown"]
+            assert "**region**" in card["markdown"]
+
+    anyio.run(run)

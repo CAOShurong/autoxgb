@@ -17,6 +17,9 @@ package and the command stay `autoxgb`.
 
 ### Added
 
+- Report binary holdout metrics by group on model cards and in the training
+  report. Evaluation-only columns stay out of the features, and small groups
+  are excluded from both the tables and comparisons.
 - Compare scores and numeric inputs with the development sample using
   `autoxgb monitor`, `Workspace.monitor` or the `check_stability` MCP tool (#36).
 - Set monotone constraints by numeric feature name in the trainer, sklearn

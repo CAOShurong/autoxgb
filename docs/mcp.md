@@ -14,7 +14,7 @@ It is built on the official MCP Python SDK and works with SDK 1.x (`FastMCP`) an
 | --- | --- | --- |
 | `profile_dataset(path, target?)` | read | Shape, dtypes, missingness, duplicates, quality score, likely time columns, class balance or target distribution, suggested task |
 | `list_domain_templates()` | read | Domain templates (e.g. `finance_credit_scoring`, `finance_fraud_detection`) with required and optional features |
-| `train_model(path, target, task?, time_column?, n_trials?, n_splits?, gap?, test_size?, metric?, template?, name?, wait_seconds?, monotone_constraints?)` | write | Starts a training job and returns a `job_id`. With `time_column`: expanding-window walk-forward tuning, `gap` rows embargoed between train and test, and an out-of-time holdout |
+| `train_model(path, target, task?, time_column?, n_trials?, n_splits?, gap?, test_size?, metric?, template?, name?, wait_seconds?, monotone_constraints?, evaluation_only_columns?, min_group_size?)` | write | Starts a training job and returns a `job_id`. With `time_column`: expanding-window walk-forward tuning, `gap` rows embargoed between train and test, and an out-of-time holdout |
 | `get_job(job_id)` | read | `queued` / `running` / `completed` / `failed`, Optuna progress (`trial`, `n_trials`, `best_value`), and on completion the model id, holdout metrics, walk-forward summary and top SHAP features |
 | `list_jobs()` | read | Jobs started by this server process |
 | `list_models()` | read | Models in the workspace with task, target, validation strategy and holdout metrics |
@@ -26,6 +26,13 @@ It is built on the official MCP Python SDK and works with SDK 1.x (`FastMCP`) an
 
 Resources: `autoxgb://models` (JSON) and `autoxgb://models/{model_id}/card` (Markdown).
 Prompt: `walk_forward_study(path, target, time_column)`.
+
+For binary classification, pass `evaluation_only_columns` (e.g. `["region"]`)
+to `train_model` to exclude those columns from training. `generate_model_card`
+includes [holdout group metrics](cli-reference.md#holdout-group-metrics)
+for groups with at least `min_group_size` rows (default 30). Only the aggregate
+card section is saved separately in `model_card.groups.md`. Scoring and
+stability checks need no group columns.
 
 For regression or binary classification, `train_model` accepts
 `monotone_constraints` as a mapping from numeric input names to `1`

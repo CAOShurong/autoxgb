@@ -400,3 +400,16 @@ def test_workspace_omits_score_bands_for_nonbinary_targets(tmp_path, task):
     assert "classification_threshold" not in meta["metrics"]
     assert "precision_at_1pct" not in meta["metrics"]
     assert "Score bands" not in ws.model_card(meta["model_id"])["markdown"]
+
+
+def test_holdout_group_section_states_scope_and_suppression():
+    from autoxgb.reporting.bias_analyzer import BiasAnalyzer
+
+    frame = pd.DataFrame({"region": ["a"] * 3 + ["b"] * 3})
+    labels = np.array([0, 1, 0, 0, 1, 1])
+    summary = BiasAnalyzer(labels, labels, frame).holdout_report(min_group_size=3)
+    card = ModelCardGenerator("test").add_bias_metrics({"summary": summary}).generate()
+    assert "Holdout group metrics" in card
+    assert "fewer than 3" in card
+    assert "proxies" in card and "do not explain" in card
+    assert "Good fairness" not in card and "overall_fairness_score" not in card
