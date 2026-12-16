@@ -53,6 +53,14 @@ jobs:
           print("server.json OK", meta["version"])
           PY
 
+  plugin:
+    name: Agent plugin manifests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check plugin manifests and skills
+        run: python3 scripts/check-plugin.py
+
   package:
     name: Build and twine check
     runs-on: ubuntu-latest
