@@ -238,6 +238,7 @@ def test_check_leakage_missingness_proxy_flags_outcome_tracked_nulls():
     assert len(miss) == 1
     assert miss[0].column == "note_code"
     assert miss[0].severity == "error"
+    assert "separates the target almost perfectly" in miss[0].message
     assert "missingness_proxy" in report.to_dict()["checks_run"]
     assert "note_code" in report.columns_to_drop
 
@@ -255,6 +256,8 @@ def test_check_leakage_missingness_proxy_flags_outcome_tracked_nulls():
     assert len(warn_miss) == 1
     assert warn_miss[0].column == "follow_up_code"
     assert warn_miss[0].severity == "warning"
+    assert "strongly separates the target" in warn_miss[0].message
+    assert "almost perfectly" not in warn_miss[0].message
 
     # Columns with random/uncorrelated missingness are not flagged
     df_ok = credit_frame(300).drop(columns=LEAKS)
@@ -264,6 +267,23 @@ def test_check_leakage_missingness_proxy_flags_outcome_tracked_nulls():
     )
     ok_report = check_leakage(df_ok, "default", time_column="application_date")
     assert ok_report.ok and ok_report.findings == []
+
+
+def test_target_proxy_wording_matches_severity():
+    y = np.array([0, 1] * 200)
+    for scale, severity, phrase in (
+        (0.01, "error", "separates the target almost perfectly"),
+        (0.45, "warning", "strongly separates the target"),
+    ):
+        rng = np.random.default_rng(7)
+        score = y.astype(float) + rng.normal(0, scale, len(y))
+        df = pd.DataFrame({"default": y, "score": score})
+        proxies = [f for f in check_leakage(df, "default").findings if f.code == "target_proxy"]
+        assert len(proxies) == 1
+        assert proxies[0].severity == severity
+        assert phrase in proxies[0].message
+        if severity == "warning":
+            assert "almost perfectly" not in proxies[0].message
 
 
 # ------------------------------------------------------------- experiment

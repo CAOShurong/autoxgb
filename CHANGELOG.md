@@ -133,6 +133,10 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- `missingness_proxy` and `target_proxy` leakage findings now use
+  severity-appropriate wording: warnings say the column "strongly separates
+  the target" instead of "separates the target almost perfectly", which is
+  kept for errors (#139).
 - **`fit_temporal(use_walk_forward=True)` now runs the walk-forward folds** (#50).
   It built a `WalkForwardValidator` and never ran it, so forecasts carried no
   out-of-sample metrics. Each fold now refits a fresh forecaster on past rows

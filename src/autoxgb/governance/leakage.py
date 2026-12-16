@@ -290,12 +290,16 @@ def check_leakage(
                 strength, measure = (None if np.isnan(rho) else abs(float(rho))), "abs_spearman"
         if strength is not None and strength >= proxy_warning:
             severity: Severity = "error" if strength >= proxy_error else "warning"
+            wording = (
+                "separates the target almost perfectly"
+                if severity == "error"
+                else "strongly separates the target"
+            )
             add(
                 "target_proxy",
                 severity,
                 col,
-                f"{name!r} alone separates the target almost perfectly "
-                f"({measure} = {strength:.3f})",
+                f"{name!r} alone {wording} ({measure} = {strength:.3f})",
                 "Check when this value becomes known; drop it if that is after the outcome",
                 measure=measure,
                 value=round(strength, 4),
@@ -306,11 +310,16 @@ def check_leakage(
             miss_auc = _single_column_auc(x.isna(), y)
             if miss_auc is not None and miss_auc >= proxy_warning:
                 miss_severity: Severity = "error" if miss_auc >= proxy_error else "warning"
+                miss_wording = (
+                    "separates the target almost perfectly"
+                    if miss_severity == "error"
+                    else "strongly separates the target"
+                )
                 add(
                     "missingness_proxy",
                     miss_severity,
                     col,
-                    f"{name!r} missingness alone separates the target almost perfectly "
+                    f"{name!r} missingness alone {miss_wording} "
                     f"(single_column_auc = {miss_auc:.3f})",
                     "Check whether missingness depends on the outcome; drop the column if "
                     "it is only populated after the event",
