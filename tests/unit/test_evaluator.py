@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from autoxgb.validation.evaluator import ModelEvaluator
+from autoxgb.validation.evaluator import ModelEvaluator, gains_table
 
 
 def test_evaluator_classification_metrics():
@@ -196,3 +196,60 @@ def test_evaluator_multiclass_omits_gini_and_ks():
     metrics = ModelEvaluator(task="classification").evaluate(y_true, y_pred, proba)
     assert "gini_coefficient" not in metrics
     assert "ks_statistic" not in metrics
+
+
+def test_gains_table_at_holdout_cutoffs():
+    # At the maximum separation, 8/10 positives and 2/10 negatives are
+    # captured by the first band. The input order must not determine the bands.
+    y = np.array([0, 0] + [1] * 8 + [0] * 8 + [1, 1])
+    scores = np.linspace(0.95, 0.05, 20)
+    table = gains_table(y[::-1], scores[::-1])
+    assert table["band"].tolist() == [1, 2]
+    assert table["count"].tolist() == [10, 10]
+    assert table["bads"].tolist() == [8, 2]
+    assert table["bad_rate"].tolist() == pytest.approx([0.8, 0.2])
+    assert table["cum_bads_pct"].tolist() == pytest.approx([80, 100])
+    assert table["cum_goods_pct"].tolist() == pytest.approx([20, 100])
+    assert table["ks"].tolist() == pytest.approx([0.6, 0])
+    metrics = ModelEvaluator().evaluate(y, scores >= 0.5, scores)
+    assert table["ks"].max() == pytest.approx(metrics["ks_statistic"])
+
+    # The peak may fall inside a band rather than at its boundary.
+    alternating = np.tile([1, 0], 10)
+    metrics = ModelEvaluator().evaluate(alternating, scores >= 0.5, scores)
+    assert metrics["ks_statistic"] == pytest.approx(0.1)
+    assert gains_table(alternating, scores)["ks"].max() == 0
+
+
+def test_gains_table_keeps_ties_together_and_merges_sparse_bands():
+    scores = np.repeat([0.9, 0.5, 0.1], [13, 4, 13])
+    y = np.arange(30) % 2
+    table = gains_table(y, scores)
+    assert table["count"].sum() == 30
+    assert table["count"].min() >= 10
+    assert table["bads"].sum() == 15
+    assert table["min_score"].iloc[0] > table["max_score"].iloc[1]
+    assert table.equals(gains_table(y[::-1], scores[::-1]))
+    assert gains_table(y, np.ones(30))["count"].tolist() == [30]
+    assert gains_table(y[:7], scores[:7])["count"].tolist() == [7]
+    assert len(gains_table(y, np.linspace(0, 1, 30), n_bands=2)) == 2
+
+
+@pytest.mark.parametrize("label", [0, 1])
+def test_gains_table_single_class_preserves_counts_without_inventing_ks(label):
+    table = gains_table(np.full(20, label), np.linspace(0, 1, 20))
+    assert table["bads"].sum() == label * 20
+    assert table["ks"].isna().all()
+    missing = "cum_goods_pct" if label else "cum_bads_pct"
+    assert table[missing].isna().all()
+
+
+def test_gains_table_rejects_invalid_inputs():
+    with pytest.raises(ValueError, match="equally sized"):
+        gains_table(np.array([0, 1]), np.array([0.2]))
+    with pytest.raises(ValueError, match="finite scores"):
+        gains_table(np.array([0, 1]), np.array([0.2, np.nan]))
+    with pytest.raises(ValueError, match="binary labels"):
+        gains_table(np.array([0, 2]), np.array([0.2, 0.8]))
+    with pytest.raises(ValueError, match="positive integer"):
+        gains_table(np.array([0, 1]), np.array([0.2, 0.8]), n_bands=0)

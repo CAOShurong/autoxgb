@@ -5,6 +5,7 @@ for model documentation, transparency, and responsible AI.
 """
 
 from datetime import datetime
+from math import isfinite
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
@@ -61,6 +62,8 @@ class ModelCardGenerator:
 
         self.training_details: Dict[str, Any] = {}
         self.performance_metrics: Dict[str, Dict[str, float]] = {}
+        self.gains_table: List[Dict[str, Any]] = []
+        self.positive_class: Any = None
         self.feature_info: Dict[str, Any] = {}
         self.intended_use: List[str] = []
         self.limitations: List[str] = []
@@ -119,6 +122,14 @@ class ModelCardGenerator:
             Self for method chaining
         """
         self.performance_metrics[dataset] = metrics
+        return self
+
+    def add_gains_table(
+        self, bands: List[Dict[str, Any]], positive_class: Any
+    ) -> "ModelCardGenerator":
+        """Add aggregate score bands from the binary holdout."""
+        self.gains_table = bands
+        self.positive_class = positive_class
         return self
 
     def add_feature_info(
@@ -251,6 +262,9 @@ class ModelCardGenerator:
         # Performance
         if self.performance_metrics:
             sections.append(self._generate_performance())
+
+        if self.gains_table:
+            sections.append(self._generate_gains_table())
 
         # Features
         if self.feature_info:
@@ -421,6 +435,37 @@ class ModelCardGenerator:
             sections.append("")  # blank line so the next heading renders
 
         return "\n".join(sections)
+
+    def _generate_gains_table(self) -> str:
+        def display(value: Optional[float], *, percent: bool = False) -> str:
+            if value is None or not isfinite(value):
+                return "N/A"
+            return f"{value:.1f}%" if percent else f"{value:.4f}"
+
+        lines = [
+            "## Score bands (holdout)",
+            "",
+            f"Highest scores first. Bads are rows with the positive label {self.positive_class!r}. "
+            "Ties stay together. Bands have at least 10 rows unless the entire holdout is smaller.",
+            "",
+            "| Band | Score range | Count | Bads | Bad rate | Cum. bads | Cum. goods | Band KS |",
+            "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        ]
+        for row in self.gains_table:
+            lines.append(
+                f"| {row['band']} | {row['min_score']:.4f} to {row['max_score']:.4f} "
+                f"| {row['count']} | {row['bads']} | {row['bad_rate']:.1%} "
+                f"| {display(row['cum_bads_pct'], percent=True)} "
+                f"| {display(row['cum_goods_pct'], percent=True)} | {display(row['ks'])} |"
+            )
+        lines.extend(
+            [
+                "",
+                "Band KS is the cumulative positive share minus the cumulative negative share "
+                "at each band boundary. The maximum over all thresholds can be higher.",
+            ]
+        )
+        return "\n".join(lines)
 
     def _generate_features(self) -> str:
         """Generate features section."""

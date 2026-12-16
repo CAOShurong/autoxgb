@@ -20,7 +20,7 @@ from autoxgb.preprocessing.encoder import AutoEncoder
 from autoxgb.training.early_stopping import record_tree_counts, stopping_split
 from autoxgb.training.manifest import training_manifest, warn_on_version_change
 from autoxgb.training.optimizer import HyperparameterOptimizer
-from autoxgb.validation.evaluator import ModelEvaluator
+from autoxgb.validation.evaluator import ModelEvaluator, gains_table
 from autoxgb.validation.overfitting import backtest_overfitting
 from autoxgb.validation.splitter import (
     PurgedKFold,
@@ -168,6 +168,8 @@ class AutoXGBTrainer:
         # Held-out rows (raw features) kept in memory only, for SHAP after fit.
         self.holdout_features_: Optional[pd.DataFrame] = None
 
+        self.holdout_gains_: Optional[pd.DataFrame] = None
+
         # Temporal forecasting components (Stage 5)
         self.temporal_forecaster: Optional[Any] = None
         self.is_temporal: bool = task == "forecasting"
@@ -239,6 +241,9 @@ class AutoXGBTrainer:
         y_pred = model.predict(X_enc)
         if task == "classification":
             proba = model.predict_proba(X_enc)
+            # Reuse the final holdout predictions, never trial or fold scores.
+            if model is self.model and proba.shape[1] == 2:
+                self.holdout_gains_ = gains_table(y_enc, proba[:, 1])
             metrics = evaluator.evaluate(y_enc, y_pred, proba)
             try:
                 from sklearn.metrics import log_loss
@@ -703,6 +708,7 @@ class AutoXGBTrainer:
         # Final model on the full training window, evaluated on the holdout
         self.model = self._make_model(task, self.best_params, n_classes)
         self.model.fit(X_train_encoded, y_train)
+        self.holdout_gains_ = None
         self.training_metrics = self._evaluate(task, self.model, X_val_encoded, y_val.values)
         self.holdout_features_ = X_val
 
@@ -862,6 +868,7 @@ class AutoXGBTrainer:
         # training rows only, forecast the fold's test window, and score it.
         # No fold ever trains on rows after its test window starts.
         self.walk_forward_results = None
+        self.holdout_gains_ = None
         self.training_metrics = {}
         if use_walk_forward:
             if initial_train_size is None:

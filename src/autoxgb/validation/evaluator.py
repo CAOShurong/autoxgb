@@ -3,6 +3,7 @@
 from typing import Dict, Optional
 
 import numpy as np
+import pandas as pd
 from sklearn.metrics import (
     accuracy_score,
     confusion_matrix,
@@ -16,6 +17,59 @@ from sklearn.metrics import (
     roc_auc_score,
     roc_curve,
 )
+
+
+def gains_table(y_true: np.ndarray, scores: np.ndarray, n_bands: int = 10) -> pd.DataFrame:
+    """Group binary outcomes by descending positive-class score, keeping ties together.
+
+    Bads are encoded as 1. Cumulative shares are percentages. Band KS is the
+    true positive rate minus false positive rate at each cut. The maximum over
+    all thresholds can be higher. If a class is absent, its cumulative share
+    and KS are undefined.
+    """
+    y = np.asarray(y_true)
+    scores = np.asarray(scores, dtype=float)
+    if y.ndim != 1 or scores.shape != y.shape or not len(y):
+        raise ValueError("Expected non-empty, equally sized vectors of labels and scores")
+    if not np.isin(y, [0, 1]).all() or not np.isfinite(scores).all():
+        raise ValueError("Expected binary labels (0 or 1) and finite scores")
+    if not isinstance(n_bands, (int, np.integer)) or isinstance(n_bands, bool) or n_bands < 1:
+        raise ValueError("n_bands must be a positive integer")
+
+    order = np.argsort(-scores)
+    scores, y = scores[order], y[order]
+    total_bads = int(y.sum())
+    total_goods = len(y) - total_bads
+
+    # Move each quantile cut past ties, then skip cuts leaving a sparse band or tail.
+    n_bands = min(n_bands, max(1, len(y) // 10))
+    cuts = np.arange(1, n_bands + 1) * len(y) // n_bands
+    ends = np.searchsorted(-scores, -scores[cuts - 1], side="right")
+    rows: list[dict[str, float]] = []
+    start = cum_bads = 0
+    for end in np.unique(ends).tolist():
+        if end < len(y) and min(end - start, len(y) - end) < 10:
+            continue
+        count = end - start
+        bads = int(y[start:end].sum())
+        cum_bads += bads
+        tpr = cum_bads / total_bads if total_bads else np.nan
+        fpr = (end - cum_bads) / total_goods if total_goods else np.nan
+        rows.append(
+            {
+                "band": len(rows) + 1,
+                "min_score": scores[end - 1],
+                "max_score": scores[start],
+                "count": count,
+                "bads": bads,
+                "bad_rate": bads / count,
+                "cum_bads_pct": 100 * tpr,
+                "cum_goods_pct": 100 * fpr,
+                "ks": tpr - fpr,
+            }
+        )
+        start = end
+    return pd.DataFrame(rows)
 
 
 class ModelEvaluator:

@@ -260,6 +260,8 @@ class Workspace:
             "shap_importance": shap_top,
             "training_seconds": round(duration, 2),
         }
+        if trainer.holdout_gains_ is not None:
+            meta["gains_table"] = trainer.holdout_gains_.to_dict(orient="records")
         meta = _jsonable(meta)
         (model_dir / "meta.json").write_text(json.dumps(meta, indent=2))
         return meta
@@ -461,6 +463,8 @@ class Workspace:
                     "purged k-fold" if val.get("strategy") == "purged_kfold" else "walk-forward"
                 ),
             )
+        if meta.get("gains_table"):
+            card.add_gains_table(meta["gains_table"], positive_class=meta["classes"][1])
         shap_imp = [s for s in meta.get("shap_importance") or [] if "feature" in s]
         card.add_feature_info(
             feature_names=meta["input_columns"],

@@ -45,6 +45,12 @@ reports Gini and KS alongside ROC AUC when defined
 separation. Check probabilities against observed rates separately
 ([#33](https://github.com/esploro-group/autoxgb/issues/33)).
 
+For binary models trained in the workspace, the model card groups holdout rows
+by positive-class probability, highest first. Check the positive label before
+interpreting the bad rates. Ties stay together, so you may see fewer than ten
+bands. Each band has at least ten rows unless the whole holdout is smaller.
+The largest KS at the band boundaries can miss a peak inside a band.
+
 ### Limitations
 
 - **Selection bias.** Choosing the winning trial on the same folds can make

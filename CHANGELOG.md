@@ -16,6 +16,8 @@ package and the command stay `autoxgb`.
   to the data directory on start-up. [Back up before upgrading](docs/upgrading.md).
 
 ### Added
+- Show holdout score bands for binary classifiers on workspace model cards,
+  with cumulative class shares and KS at each band boundary.
 - Add opt-in JSON results for the train, validate and forecast CLI commands.
 - Document the supported versions, public interfaces and deprecation policy.
 - Check that source changes have an Unreleased entry unless labelled `skip-changelog`.
