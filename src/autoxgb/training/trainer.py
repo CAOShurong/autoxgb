@@ -20,7 +20,7 @@ from autoxgb.preprocessing.encoder import AutoEncoder
 from autoxgb.training.early_stopping import record_tree_counts, stopping_split
 from autoxgb.training.manifest import training_manifest, warn_on_version_change
 from autoxgb.training.optimizer import HyperparameterOptimizer
-from autoxgb.validation.evaluator import ModelEvaluator, gains_table
+from autoxgb.validation.evaluator import ModelEvaluator, alert_budget_metrics, gains_table
 from autoxgb.validation.overfitting import backtest_overfitting
 from autoxgb.validation.splitter import (
     PurgedKFold,
@@ -241,10 +241,15 @@ class AutoXGBTrainer:
         y_pred = model.predict(X_enc)
         if task == "classification":
             proba = model.predict_proba(X_enc)
+            metrics = evaluator.evaluate(y_enc, y_pred, proba)
             # Reuse the final holdout predictions, never trial or fold scores.
             if model is self.model and proba.shape[1] == 2:
-                self.holdout_gains_ = gains_table(y_enc, proba[:, 1])
-            metrics = evaluator.evaluate(y_enc, y_pred, proba)
+                scores = proba[:, 1].astype(float)
+                self.holdout_gains_ = gains_table(y_enc, scores)
+                metrics["classification_threshold"] = 0.5
+                metrics.update(alert_budget_metrics(y_enc, scores))
+                if point := self.validation_info.get("operating_point"):
+                    point["holdout_alert_rate"] = float((scores >= point["threshold"]).mean())
             try:
                 from sklearn.metrics import log_loss
 
@@ -269,6 +274,7 @@ class AutoXGBTrainer:
         validation_data: Optional[tuple] = None,
         test_size: float = 0.2,
         progress_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        alert_budget: Optional[float] = None,
     ) -> "AutoXGBTrainer":
         """
         Fit the model with automated preprocessing and hyperparameter optimization.
@@ -282,6 +288,8 @@ class AutoXGBTrainer:
                 ``time_column`` is set, a random sample otherwise)
             progress_callback: Called after every Optuna trial with a dict
                 ``{"trial", "n_trials", "best_value", "metric", "duration_seconds"}``
+            alert_budget: For binary classification, estimate a score cutoff from
+                out-of-fold predictions on the training window only.
 
         Returns:
             self: Fitted trainer instance
@@ -369,6 +377,10 @@ class AutoXGBTrainer:
         else:
             y_enc = y.astype(float)
 
+        if alert_budget is not None and not 0 < alert_budget < 1:
+            raise ValueError("alert_budget must be between 0 and 1")
+        if n_classes != 2:
+            alert_budget = None
         folds: List[tuple] = []
 
         if time_aware:
@@ -683,6 +695,7 @@ class AutoXGBTrainer:
             )
 
         # Tuning fold metrics for the chosen parameters
+        calibration_scores = None
         if fold_data:
             fold_metrics = []
             for i, (Xtr, ytr, Xte, yte) in enumerate(fold_data):
@@ -695,6 +708,9 @@ class AutoXGBTrainer:
                 model = self._make_model(task, fold_params, n_classes)
                 model.fit(Xtr, ytr, verbose=False)
                 m = self._evaluate(task, model, Xte, yte.values)
+                # Score a slice the fold model has never fitted.
+                if alert_budget is not None and i == len(fold_data) - 1:
+                    calibration_scores = model.predict_proba(Xte)[:, 1]
                 fold_metrics.append({"fold": i, **{k: m[k] for k in _SUMMARY_KEYS[task] if k in m}})
             if fold_metrics:
                 df_m = pd.DataFrame(fold_metrics).drop(columns=["fold"])
@@ -703,6 +719,29 @@ class AutoXGBTrainer:
                     "folds": fold_metrics,
                     "mean": {k: float(v) for k, v in df_m.mean().items()},
                     "std": {k: float(v) for k, v in df_m.std(ddof=0).items()},
+                }
+
+        if alert_budget is not None:
+            # Never use the final holdout or in-sample scores to set the cutoff.
+            source = "last walk-forward fold" if self.cv == "walk_forward" else "last purged fold"
+            if self.validation_info.get("tuning") == "inner_split":
+                Xtr, ytr, Xte, _ = tune_data
+                model = self._make_model(task, self.best_params, n_classes)
+                model.fit(Xtr, ytr, verbose=False)
+                calibration_scores = model.predict_proba(Xte)[:, 1]
+                source = "inner training split"
+            if calibration_scores is None or np.ptp(calibration_scores) == 0:
+                message = "No distinct out-of-fold scores for the alert budget. Using 0.5."
+                self.validation_info["alert_budget_warning"] = message
+                warnings.warn(message, stacklevel=2)
+            else:
+                self.validation_info["operating_point"] = {
+                    "threshold": float(
+                        np.quantile(calibration_scores.astype(float), 1 - alert_budget)
+                    ),
+                    "budget": alert_budget,
+                    "source": source,
+                    "rows": len(calibration_scores),
                 }
 
         # Final model on the full training window, evaluated on the holdout

@@ -253,3 +253,36 @@ def test_gains_table_rejects_invalid_inputs():
         gains_table(np.array([0, 2]), np.array([0.2, 0.8]))
     with pytest.raises(ValueError, match="positive integer"):
         gains_table(np.array([0, 1]), np.array([0.2, 0.8]), n_bands=0)
+
+
+def test_alert_budgets_use_highest_scores_and_keep_ties():
+    from autoxgb.validation.evaluator import alert_budget_metrics
+
+    scores = np.linspace(0.01, 0.4, 100)
+    labels = np.zeros(100, dtype=int)
+    labels[[-1, -3, -10, -35]] = 1
+    metrics = alert_budget_metrics(labels, scores)
+    assert metrics["precision_at_1pct"] == 1
+    assert metrics["recall_at_1pct"] == 0.25
+    assert metrics["precision_at_2pct"] == 0.5
+    assert metrics["recall_at_2pct"] == 0.25
+    assert metrics["precision_at_5pct"] == 0.4
+    assert metrics["recall_at_5pct"] == 0.5
+    assert metrics == alert_budget_metrics(labels[::-1], scores[::-1])
+
+    scores[-3:] = 0.4
+    tied = alert_budget_metrics(labels, scores)
+    assert tied["precision_at_2pct"] == pytest.approx(2 / 3)
+    assert tied["recall_at_2pct"] == 0.5
+    assert tied["alert_rate_at_2pct"] == 0.03
+
+
+def test_alert_budgets_on_small_holdouts_without_positives():
+    from autoxgb.validation.evaluator import alert_budget_metrics
+
+    metrics = alert_budget_metrics(np.zeros(3), np.array([0.4, 0.2, 0.1]))
+    assert metrics["precision_at_1pct"] == 0
+    assert metrics["recall_at_1pct"] == 0
+    assert metrics["alert_rate_at_1pct"] == pytest.approx(1 / 3)
+    with pytest.raises(ValueError, match="finite"):
+        alert_budget_metrics(np.array([1, 0]), np.array([0.1, np.nan]))

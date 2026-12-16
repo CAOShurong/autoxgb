@@ -51,6 +51,17 @@ interpreting the bad rates. Ties stay together, so you may see fewer than ten
 bands. Each band has at least ten rows unless the whole holdout is smaller.
 The largest KS at the band boundaries can miss a peak inside a band.
 
+For binary classifiers, accuracy, precision, recall, F1 and the confusion counts
+use the 0.5 threshold. The top 1%, 2% and 5% metrics rank the holdout independently.
+Tied scores at the cutoff are included, so check the actual fraction flagged.
+
+The fraud template targets a 2% alert rate. It sets the cutoff from predictions
+on the final tuning fold, or an inner split of the training data for random
+holdouts. Workspace predictions use this fixed cutoff after reload. Compare the
+target with the holdout alert rate at that cutoff to check for drift. If there
+are no distinct out-of-fold scores, the card explains why predictions keep the
+0.5 default.
+
 ### Limitations
 
 - **Selection bias.** Choosing the winning trial on the same folds can make

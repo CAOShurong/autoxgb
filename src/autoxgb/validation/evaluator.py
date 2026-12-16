@@ -19,6 +19,36 @@ from sklearn.metrics import (
 )
 
 
+def _binary_inputs(y_true: np.ndarray, scores: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    y = np.asarray(y_true)
+    scores = np.asarray(scores, dtype=float)
+    if scores.ndim != 1 or not scores.size or scores.shape != y.shape:
+        raise ValueError("Expected non-empty, equally sized vectors of labels and scores")
+    if not np.isin(y, [0, 1]).all() or not np.isfinite(scores).all():
+        raise ValueError("Expected binary labels (0 or 1) and finite scores")
+    return y, scores
+
+
+def alert_budget_metrics(y_true: np.ndarray, scores: np.ndarray) -> Dict[str, float]:
+    """Rank binary holdout scores with 1 as the positive label.
+
+    A budget is a target. Flag all ties at the quantile and return the actual
+    fraction flagged. Recall is zero if the holdout has no positives.
+    """
+    y, scores = _binary_inputs(y_true, scores)
+    positive = y == 1
+    total = int(positive.sum())
+    metrics = {}
+    for pct in (1, 2, 5):
+        cutoff = np.quantile(scores, 1 - pct / 100)
+        flagged = scores >= cutoff
+        hits = int((flagged & positive).sum())
+        metrics[f"precision_at_{pct}pct"] = hits / int(flagged.sum())
+        metrics[f"recall_at_{pct}pct"] = hits / total if total else 0.0
+        metrics[f"alert_rate_at_{pct}pct"] = float(flagged.mean())
+    return metrics
+
+
 def gains_table(y_true: np.ndarray, scores: np.ndarray, n_bands: int = 10) -> pd.DataFrame:
     """Group binary outcomes by descending positive-class score, keeping ties together.
 
@@ -27,12 +57,7 @@ def gains_table(y_true: np.ndarray, scores: np.ndarray, n_bands: int = 10) -> pd
     all thresholds can be higher. If a class is absent, its cumulative share
     and KS are undefined.
     """
-    y = np.asarray(y_true)
-    scores = np.asarray(scores, dtype=float)
-    if y.ndim != 1 or scores.shape != y.shape or not len(y):
-        raise ValueError("Expected non-empty, equally sized vectors of labels and scores")
-    if not np.isin(y, [0, 1]).all() or not np.isfinite(scores).all():
-        raise ValueError("Expected binary labels (0 or 1) and finite scores")
+    y, scores = _binary_inputs(y_true, scores)
     if not isinstance(n_bands, (int, np.integer)) or isinstance(n_bands, bool) or n_bands < 1:
         raise ValueError("n_bands must be a positive integer")
 
@@ -243,10 +268,20 @@ class ModelEvaluator:
         if "accuracy" in self.metrics:
             lines.append("Task: Classification")
             lines.append("-" * 60)
+            if "classification_threshold" in self.metrics:
+                lines.append("Classification threshold: 0.5 (accuracy, precision, recall and F1)")
             lines.append(f"Accuracy:  {self.metrics['accuracy']:.4f}")
             lines.append(f"Precision: {self.metrics['precision']:.4f}")
             lines.append(f"Recall:    {self.metrics['recall']:.4f}")
             lines.append(f"F1 Score:  {self.metrics['f1_score']:.4f}")
+
+            if "classification_threshold" in self.metrics:
+                for pct in (1, 2, 5):
+                    lines.append(
+                        f"Top {pct}%: precision {self.metrics[f'precision_at_{pct}pct']:.4f}, "
+                        f"recall {self.metrics[f'recall_at_{pct}pct']:.4f}, "
+                        f"flagged {self.metrics[f'alert_rate_at_{pct}pct']:.2%}"
+                    )
 
             if "roc_auc" in self.metrics:
                 lines.append(f"ROC AUC:   {self.metrics['roc_auc']:.4f}")

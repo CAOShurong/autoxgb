@@ -457,6 +457,14 @@ def validate(
     console.print("\n[yellow]⚙[/yellow]  Calculating metrics...")
     evaluator = ModelEvaluator(task=trainer.task)
     metrics = evaluator.evaluate(y.values, predictions, probabilities)  # type: ignore[arg-type]  # pandas-stubs: .values may be an ExtensionArray
+    if probabilities is not None and probabilities.shape[1] == 2:
+        from autoxgb.validation.evaluator import alert_budget_metrics
+
+        assert trainer.classes_ is not None
+        metrics["classification_threshold"] = 0.5
+        metrics.update(
+            alert_budget_metrics((y == trainer.classes_[1]).to_numpy(), probabilities[:, 1])
+        )
 
     # Print metrics
     console.print("\n[bold]📊 Validation Metrics:[/bold]")

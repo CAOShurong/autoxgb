@@ -222,6 +222,8 @@ class FinanceTemplate(DomainTemplate):
 class FraudDetectionTemplate(DomainTemplate):
     """Template for fraud detection use cases."""
 
+    alert_budget = 0.02
+
     def __init__(self):
         """Initialize fraud detection template."""
         super().__init__(

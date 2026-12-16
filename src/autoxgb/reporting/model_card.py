@@ -412,6 +412,20 @@ class ModelCardGenerator:
         sections = ["## Performance Metrics\n"]
 
         info = self.training_details.get("validation_info") or {}
+        if any("classification_threshold" in m for m in self.performance_metrics.values()):
+            sections.append(
+                "Accuracy, precision, recall, F1 and confusion counts use a 0.5 threshold. "
+                "Budget metrics rank the holdout separately. Ties can raise the alert rate.\n"
+            )
+        if warning := info.get("alert_budget_warning"):
+            sections.append(f"{warning}\n")
+        if point := info.get("operating_point"):
+            sections.append(
+                f"Workspace predictions flag scores at or above {point['threshold']:.6g}. "
+                f"The cutoff was chosen on the {point['source']} ({point['rows']} rows). "
+                f"Target alert rate: {point['budget']:.2%}. "
+                f"Holdout alert rate at that cutoff: {point['holdout_alert_rate']:.2%}.\n"
+            )
         tuned_on_folds = info.get("strategy") in ("walk_forward", "purged_kfold")
         for dataset, metrics in self.performance_metrics.items():
             title = dataset[:1].upper() + dataset[1:]

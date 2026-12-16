@@ -10,8 +10,8 @@ What it shows:
   amount vs the customer's average, hour of day, night flag, risk flags);
 - `time_column="transaction_time"` makes tuning walk-forward and the final
   score an out-of-time holdout (the most recent 20% of transactions);
-- an operating threshold is chosen on the holdout by alert rate, because
-  accuracy is meaningless at a 2% base rate;
+- the last training fold sets the operating threshold. The holdout shows
+  the alert rate at that cutoff and precision and recall at several budgets;
 - a model card is written next to the model.
 
 Run from the repository root:
@@ -111,19 +111,19 @@ def main() -> None:
     for item in record["shap_importance"][:6]:
         print(f"  {item['feature']:<28} {item['mean_abs_shap']:.4f}")
 
-    # Choose an operating point on the out-of-time holdout (most recent 20%).
-    holdout = df.iloc[int(len(df) * 0.8) :]
-    pred = ws.predict(model_id, records=holdout.to_dict("records"), max_rows=len(holdout))
-    p_fraud = np.asarray(pred["probabilities"])[:, pred["classes"].index(1)]
-    y = holdout["is_fraud"].to_numpy()
-    print("\nAlert budget on the holdout (precision / recall at that alert rate):")
-    for alert_rate in (0.005, 0.01, 0.02, 0.05):
-        cut = np.quantile(p_fraud, 1 - alert_rate)
-        flagged = p_fraud >= cut
-        tp = int((flagged & (y == 1)).sum())
-        precision = tp / max(int(flagged.sum()), 1)
-        recall = tp / max(int(y.sum()), 1)
-        print(f"  flag top {alert_rate:>5.1%}: precision {precision:.2f}, recall {recall:.2f}")
+    if point := record["validation"].get("operating_point"):
+        print(
+            f"Cutoff {point['threshold']:.6g} from {point['source']}: "
+            f"target {point['budget']:.2%}, flagged {point['holdout_alert_rate']:.2%} on the holdout"
+        )
+    else:
+        print(record["validation"]["alert_budget_warning"])
+    print("\nAlert budget on the holdout (ties included):")
+    for pct in (1, 2, 5):
+        print(
+            f"  top {pct}%: precision {m[f'precision_at_{pct}pct']:.2f}, "
+            f"recall {m[f'recall_at_{pct}pct']:.2f}, flagged {m[f'alert_rate_at_{pct}pct']:.2%}"
+        )
 
     card = ws.model_card(model_id)
     print(f"\nModel card: {card['path']}")

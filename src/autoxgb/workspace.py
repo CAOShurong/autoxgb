@@ -194,8 +194,10 @@ class Workspace:
             raise WorkspaceError(f"Entity column {entity_column!r} not found")
 
         template_report = None
+        alert_budget = None
         if template:
             tpl = _get_template(template)
+            alert_budget = getattr(tpl, "alert_budget", None)
             # Keep IDs out of derived features as well as the encoder.
             ids = X.pop(entity_column) if entity_column is not None else None
             template_report = tpl.validate_data(X)
@@ -223,7 +225,13 @@ class Workspace:
             gap=gap,
             metric=metric,
         )
-        trainer.fit(X, y, test_size=test_size, progress_callback=progress_callback)
+        trainer.fit(
+            X,
+            y,
+            test_size=test_size,
+            progress_callback=progress_callback,
+            alert_budget=alert_budget,
+        )
         duration = time.time() - started
 
         model_id = f"{datetime.now(timezone.utc):%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
@@ -330,7 +338,14 @@ class Workspace:
         df = self.load_data(data_path) if data_path is not None else pd.DataFrame(records)
         X = self._features_for(meta, df)
         trainer = self.load_trainer(model_id)
-        preds = trainer.predict(X)
+        proba = None
+        if point := trainer.validation_info.get("operating_point"):
+            proba = trainer.predict_proba(X)
+            assert trainer.classes_ is not None
+            flagged = proba[:, 1].astype(float) >= point["threshold"]
+            preds = trainer.classes_[flagged.astype(int)]
+        else:
+            preds = trainer.predict(X)
         out: dict[str, Any] = {
             "model_id": model_id,
             "n_rows": int(len(X)),
@@ -338,10 +353,11 @@ class Workspace:
             "predictions": _jsonable(list(preds[:max_rows])),
         }
         if trainer.task == "classification":
-            proba = trainer.predict_proba(X)[:max_rows]
+            if proba is None:
+                proba = trainer.predict_proba(X)
             assert trainer.classes_ is not None  # set for classification by fit()
             out["classes"] = _jsonable(list(trainer.classes_))
-            out["probabilities"] = _jsonable(np.round(proba, 6))
+            out["probabilities"] = _jsonable(np.round(proba[:max_rows], 6))
         return out
 
     def explain(

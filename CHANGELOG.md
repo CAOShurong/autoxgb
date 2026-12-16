@@ -16,6 +16,9 @@ package and the command stay `autoxgb`.
   to the data directory on start-up. [Back up before upgrading](docs/upgrading.md).
 
 ### Added
+- Report precision and recall at alert budgets for binary models. The fraud
+  template selects a prediction cutoff from training folds and records the
+  resulting alert rate on the holdout.
 - Show holdout score bands for binary classifiers on workspace model cards,
   with cumulative class shares and KS at each band boundary.
 - Add opt-in JSON results for the train, validate and forecast CLI commands.
