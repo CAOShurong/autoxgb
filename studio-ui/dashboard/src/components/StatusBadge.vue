@@ -28,6 +28,9 @@ const badgeClass = computed(() => {
     completed: 'badge-success',
     running: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200',
     pending: 'badge-warning',
+    queued: 'badge-info',
+    cancelling: 'badge-warning',
+    interrupted: 'badge-warning',
     failed: 'badge-error',
   }
   return classes[props.status] || 'badge-info'
@@ -38,6 +41,9 @@ const dotClass = computed(() => {
     completed: 'bg-green-500',
     running: 'bg-blue-500 animate-pulse',
     pending: 'bg-yellow-500',
+    queued: 'bg-blue-500',
+    cancelling: 'bg-yellow-500 animate-pulse',
+    interrupted: 'bg-yellow-500',
     failed: 'bg-red-500',
   }
   return classes[props.status] || 'bg-gray-500'

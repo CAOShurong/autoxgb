@@ -92,4 +92,9 @@ export const predictWithModel = (id: number, records: Record<string, unknown>[])
 export const getTrainingStatus = (experimentId: number) =>
   api.get<TrainingProgress>(`/train/${experimentId}/status`)
 
+export const cancelTraining = (experimentId: number) =>
+  api.post<Pick<TrainingProgress, 'experimentId' | 'status'>>(
+    '/train/' + experimentId + '/cancel'
+  )
+
 export default api

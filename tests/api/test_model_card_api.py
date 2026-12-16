@@ -9,10 +9,16 @@ import pytest
 from fastapi.testclient import TestClient
 
 from autoxgb.api.server import create_app
+from tests.api._jobs import wait_for_experiment
 
 
-def test_studio_model_card(tmp_path):
-    client = TestClient(create_app(data_dir=str(tmp_path)))
+@pytest.fixture
+def client(tmp_path):
+    with TestClient(create_app(data_dir=str(tmp_path))) as session:
+        yield session
+
+
+def test_studio_model_card(tmp_path, client):
     csv = "segment,income,target\n" + "".join(
         f"{'abc'[i % 3]},{i},{int(i >= 60)}\n" for i in range(120)
     )
@@ -21,6 +27,7 @@ def test_studio_model_card(tmp_path):
         "/api/experiments",
         json={"dataset_id": dataset.json()["id"], "target_column": "target", "n_trials": 1},
     )
+    assert wait_for_experiment(client, experiment.json()["id"]) == "completed"
     url = f"/api/experiments/{experiment.json()['id']}"
     run = client.get(url).json()
     assert run["status"] == "completed", run["message"]
@@ -47,8 +54,7 @@ def test_studio_model_card(tmp_path):
     assert "Training Duration" not in client.get(f"{url}/model-card").json()["markdown"]
 
 
-def test_studio_period_split_and_card(tmp_path):
-    client = TestClient(create_app(data_dir=str(tmp_path)))
+def test_studio_period_split_and_card(tmp_path, client):
     csv = "day,x,target\n" + "".join(f"2026-01-{i // 4 + 1:02d},{i},{i % 2}\n" for i in range(120))
     data = client.post("/api/datasets", files={"file": ("panel.csv", csv, "text/csv")})
     params = {
@@ -61,6 +67,7 @@ def test_studio_period_split_and_card(tmp_path):
     }
     assert client.post("/api/experiments", json={**params, "split_by": "week"}).status_code == 422
     experiment = client.post("/api/experiments", json=params)
+    assert wait_for_experiment(client, experiment.json()["id"]) == "completed"
     url = f"/api/experiments/{experiment.json()['id']}"
     run = client.get(url).json()
     assert run["status"] == "completed", run["message"]
@@ -79,8 +86,7 @@ def test_studio_period_split_and_card(tmp_path):
 
 
 @pytest.mark.parametrize("gap, excluded", [(0, 24), ("1D", 23)])
-def test_entity_exclusions_on_studio_card(tmp_path, gap, excluded):
-    client = TestClient(create_app(data_dir=str(tmp_path)))
+def test_entity_exclusions_on_studio_card(tmp_path, client, gap, excluded):
     csv = "day,account,x,target\n" + "".join(
         f"2026-01-{1+i//4:02d},{i if i%4 else -1},{i},{i%2}\n" for i in range(120)
     )
@@ -98,6 +104,7 @@ def test_entity_exclusions_on_studio_card(tmp_path, gap, excluded):
             assert client.post("/api/experiments", json=request).status_code == 422
     params.update(timestamp_column="day", split_by="period", gap=gap)
     experiment = client.post("/api/experiments", json=params)
+    assert wait_for_experiment(client, experiment.json()["id"]) == "completed"
     url = f"/api/experiments/{experiment.json()['id']}"
     run = client.get(url).json()
     assert run["status"] == "completed", run["message"]

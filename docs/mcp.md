@@ -15,8 +15,9 @@ It is built on the official MCP Python SDK and works with SDK 1.x (`FastMCP`) an
 | `profile_dataset(path, target?)` | read | Shape, dtypes, missingness, duplicates, quality score, likely time columns, class balance or target distribution, suggested task |
 | `list_domain_templates()` | read | Domain templates (e.g. `finance_credit_scoring`, `finance_fraud_detection`) with required and optional features |
 | `train_model(path, target, task?, time_column?, n_trials?, n_splits?, gap?, test_size?, metric?, template?, name?, wait_seconds?, monotone_constraints?, evaluation_only_columns?, min_group_size?)` | write | Starts a training job and returns a `job_id`. With `time_column`: expanding-window walk-forward tuning, `gap` rows embargoed between train and test, and an out-of-time holdout |
-| `get_job(job_id)` | read | `queued` / `running` / `completed` / `failed`, Optuna progress (`trial`, `n_trials`, `best_value`), and on completion the model id, holdout metrics, walk-forward summary and top SHAP features |
-| `list_jobs()` | read | Jobs started by this server process |
+| `get_job(job_id)` | read | `queued` / `running` / `cancelling` / `cancelled` / `interrupted` / `completed` / `failed`, Optuna progress (`trial`, `n_trials`, `best_value`), and on completion the model id, holdout metrics, walk-forward summary and top SHAP features |
+| `list_jobs()` | read | Jobs in this workspace, most recent first |
+| `cancel_job(job_id)` | write | Request cancellation and return the current job status |
 | `list_models()` | read | Models in the workspace with task, target, validation strategy and holdout metrics |
 | `get_model(model_id)` | read | Full record: train/holdout periods, fold boundaries, per-fold metrics, best hyperparameters, SHAP importance, input columns |
 | `predict(model_id, path? \| records?, max_rows?)` | read | Predictions (and class probabilities) for a file or inline records |
@@ -43,12 +44,18 @@ See [monotone constraints](cli-reference.md#monotone-constraints).
 
 ### Long-running training
 
-Training can take minutes. `train_model` submits a job to a small in-process thread
-pool and returns at once with a `job_id`; the client polls `get_job`. Pass
-`wait_seconds` (up to 300) to block until a small job finishes. Clients that open a
-new stdio session per call (some adapters do) should use `wait_seconds`, because
-jobs live in the server process; finished models are always persisted in the
-workspace and visible via `list_models`.
+Training can take minutes. `train_model` starts a local job and returns a
+`job_id`. Poll `get_job` or set `wait_seconds` (up to 300) to wait for a short
+run. Each job runs in a separate subprocess. Keep the server alive during
+training, including when using stdio. Closing a session that owns the server
+stops its workers.
+
+Jobs are stored in `jobs.db` in the MCP workspace. A new session in the same
+workspace can look up earlier results by ID. Unfinished jobs whose owner
+stopped are marked `interrupted` and are not restarted automatically.
+Use `cancel_job` to stop a queued job or ask a worker to stop between trials.
+Poll until `cancelling` changes to `cancelled`. If training finished first,
+the completed model remains available.
 
 ### Workspace and safety
 

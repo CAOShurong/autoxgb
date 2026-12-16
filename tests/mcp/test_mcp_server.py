@@ -23,6 +23,7 @@ EXPECTED_TOOLS = {
     "list_domain_templates",
     "train_model",
     "get_job",
+    "cancel_job",
     "list_jobs",
     "list_models",
     "get_model",
@@ -61,16 +62,21 @@ def credit_csv(tmp_path: Path) -> Path:
 
 @asynccontextmanager
 async def in_memory_client(server):
-    if MCP_V2:
-        from mcp.client.client import Client
+    # Match the real server lifespan. Join reapers before the next client
+    # configures its logger, even if this session failed an assertion.
+    try:
+        if MCP_V2:
+            from mcp.client.client import Client
 
-        async with Client(server) as client:
-            yield client
-    else:
-        from mcp.shared.memory import create_connected_server_and_client_session
+            async with Client(server) as client:
+                yield client
+        else:
+            from mcp.shared.memory import create_connected_server_and_client_session
 
-        async with create_connected_server_and_client_session(server._mcp_server) as session:
-            yield session
+            async with create_connected_server_and_client_session(server._mcp_server) as session:
+                yield session
+    finally:
+        server._autoxgb_jobs.runner.close()
 
 
 def _err(result) -> bool:
@@ -208,6 +214,7 @@ def test_allowed_dirs(tmp_path, credit_csv):
         ws.resolve_data_path(credit_csv)
 
 
+@pytest.mark.slow
 def test_stdio_transport(tmp_path, credit_csv):
     """Spawn `autoxgb mcp` as a real subprocess and talk JSON-RPC over stdio."""
     from mcp import StdioServerParameters
@@ -218,23 +225,41 @@ def test_stdio_transport(tmp_path, credit_csv):
         env={**os.environ, "PYTHONUNBUFFERED": "1"},
     )
 
+    async def check_server(c):
+        tools = {t.name for t in (await c.list_tools()).tools}
+        prof = _payload(await c.call_tool("profile_dataset", {"path": str(credit_csv)}))
+        assert EXPECTED_TOOLS <= tools
+        assert prof["n_columns"] == 6
+        # No follow-up request should be necessary to unblock a spawned
+        # worker while the MCP server is waiting on its input pipe.
+        result = _payload(
+            await c.call_tool(
+                "train_model",
+                {
+                    "path": str(credit_csv),
+                    "target": "default",
+                    "n_trials": 1,
+                    "n_jobs": 1,
+                    "n_splits": 2,
+                    "wait_seconds": 120,
+                },
+            )
+        )
+        assert result["status"] == "completed", result
+
     async def run():
         if MCP_V2:
             from mcp.client.client import Client
 
             async with Client(params) as c:
-                tools = {t.name for t in (await c.list_tools()).tools}
-                prof = _payload(await c.call_tool("profile_dataset", {"path": str(credit_csv)}))
+                await check_server(c)
         else:
             from mcp import ClientSession
             from mcp.client.stdio import stdio_client
 
             async with stdio_client(params) as (r, w), ClientSession(r, w) as c:
                 await c.initialize()
-                tools = {t.name for t in (await c.list_tools()).tools}
-                prof = _payload(await c.call_tool("profile_dataset", {"path": str(credit_csv)}))
-        assert EXPECTED_TOOLS <= tools
-        assert prof["n_columns"] == 6
+                await check_server(c)
 
     anyio.run(run)
 
@@ -308,10 +333,9 @@ def test_tool_and_job_logs_exclude_arguments(tmp_path, credit_csv, monkeypatch, 
     monkeypatch.setenv("AUTOXGB_LOG_FORMAT", "json")
     ws = Workspace(str(tmp_path / "ws"))
 
-    def fail_training(**kwargs):
-        raise ValueError("private-row")
-
-    monkeypatch.setattr(ws, "train", fail_training)
+    # Exercise a real error in a spawned worker. Neither the input nor the
+    # exception mentioning the missing target should appear in the logs.
+    credit_csv.write_text("feature,private-row\n1,0\n2,1\n", encoding="utf-8")
     server = create_server(ws)
 
     async def run():
@@ -319,12 +343,13 @@ def test_tool_and_job_logs_exclude_arguments(tmp_path, credit_csv, monkeypatch, 
             return _payload(
                 await client.call_tool(
                     "train_model",
-                    {"path": str(credit_csv), "target": "private-target", "wait_seconds": 3},
+                    {"path": str(credit_csv), "target": "private-target", "wait_seconds": 120},
                 )
             )
 
     result = anyio.run(run)
     assert result["status"] == "failed"
+    assert "private-target" in result["error"]
     logs = capsys.readouterr().err
     assert "private-" not in logs and str(credit_csv) not in logs
     events = [json.loads(line) for line in logs.splitlines() if line.startswith("{")]
@@ -451,5 +476,72 @@ def test_compare_models_matches_workspace(tmp_path, credit_csv):
             args = {"champion": model, "challenger": model, "path": str(path), "target": "default"}
             assert _payload(await client.call_tool("compare_models", args)) == expected
             assert _err(await client.call_tool("compare_models", dict(args, path=str(credit_csv))))
+
+    anyio.run(run)
+
+
+def test_job_result_survives_server_restart(tmp_path, credit_csv):
+    async def run():
+        root = tmp_path / "ws"
+        async with in_memory_client(create_server(Workspace(root))) as client:
+            result = _payload(
+                await client.call_tool(
+                    "train_model",
+                    {
+                        "path": str(credit_csv),
+                        "target": "default",
+                        "n_trials": 1,
+                        "n_splits": 2,
+                        "n_jobs": 1,
+                        "wait_seconds": 120,
+                    },
+                )
+            )
+            assert result["status"] == "completed", result
+        async with in_memory_client(create_server(Workspace(root))) as client:
+            saved = _payload(await client.call_tool("get_job", {"job_id": result["job_id"]}))
+            assert saved == result
+            assert Workspace(root).get_model(saved["result"]["model_id"])["target"] == "default"
+
+    anyio.run(run)
+
+
+def test_cancel_active_and_queued_jobs(tmp_path, credit_csv, monkeypatch):
+    monkeypatch.setenv("AUTOXGB_MCP_WORKERS", "1")
+    ws = Workspace(tmp_path / "ws")
+    server = create_server(ws)
+
+    async def run():
+        async with in_memory_client(server) as client:
+            params = {
+                "path": str(credit_csv),
+                "target": "default",
+                "n_trials": 3,
+                "n_splits": 2,
+                "n_jobs": 1,
+            }
+            first = _payload(await client.call_tool("train_model", params))
+            second = _payload(await client.call_tool("train_model", params))
+            assert second["status"] == "queued"
+            queued = {"job_id": second["job_id"]}
+            assert _payload(await client.call_tool("cancel_job", queued))["status"] == "cancelled"
+            active = {"job_id": first["job_id"]}
+            with anyio.fail_after(90):
+                while True:
+                    running = _payload(await client.call_tool("get_job", active))
+                    assert running["status"] in {"queued", "running"}, running
+                    if running["status"] == "running":
+                        break
+                    await anyio.sleep(0.1)
+                pending = _payload(await client.call_tool("cancel_job", active))
+                assert pending["status"] in {"cancelling", "cancelled"}
+                while True:
+                    current = _payload(await client.call_tool("get_job", active))
+                    if current["status"] == "cancelled":
+                        break
+                    assert current["status"] == "cancelling", current
+                    await anyio.sleep(0.1)
+            assert _payload(await client.call_tool("cancel_job", active)) == current
+            assert not list(ws.models_dir.iterdir())
 
     anyio.run(run)

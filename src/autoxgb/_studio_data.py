@@ -102,8 +102,20 @@ def _v1(conn: sqlite3.Connection, data_dir: Path) -> None:
                 )
 
 
+def _v2(conn: sqlite3.Connection, data_dir: Path) -> None:
+    """Record new jobs and retire in-process runs left behind by older Studio."""
+    from autoxgb._jobs import create_job_table
+
+    create_job_table(conn)
+    conn.execute(
+        """UPDATE experiments SET status='interrupted', message='Training interrupted'
+           WHERE status='running' AND NOT EXISTS
+           (SELECT 1 FROM training_jobs WHERE experiment_id=experiments.id)"""
+    )
+
+
 # Append migrations in order. Entry n moves schema n to n + 1.
-MIGRATIONS = (_v1,)
+MIGRATIONS = (_v1, _v2)
 
 
 def migrate(conn: sqlite3.Connection, data_dir: Path) -> None:

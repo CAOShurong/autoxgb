@@ -139,7 +139,15 @@
                   >
                     <DocumentArrowDownIcon class="w-5 h-5" />
                   </button>
+                  <RouterLink
+                    v-if="isTrainingActive(exp.status)"
+                    :to="{ path: '/training', query: { experiment: exp.id } }"
+                    class="text-primary-600 dark:text-primary-400"
+                  >
+                    View training
+                  </RouterLink>
                   <button
+                    v-else
                     @click="deleteExperiment(exp)"
                     class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
                     title="Delete"
@@ -386,6 +394,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { formatDistanceToNow } from 'date-fns'
 import { useExperimentsStore } from '@/stores/experiments'
+import { isTrainingActive } from '@/stores/training'
 import { useUIStore } from '@/stores/ui'
 import type { Experiment } from '@/types'
 import StatusBadge from '@/components/StatusBadge.vue'

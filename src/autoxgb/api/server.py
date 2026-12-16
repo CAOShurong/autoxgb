@@ -29,15 +29,15 @@ import shutil
 import uuid
 import sqlite3
 import tempfile
-from contextlib import closing
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
-from datetime import datetime, timezone
-from time import perf_counter
 import threading
 
 # AutoXGBoost imports
 from autoxgb import AutoXGBTrainer
 from autoxgb._model_files import SIDECARS
+from autoxgb._jobs import JobRunner
+from autoxgb.api._training import train_experiment
 from autoxgb._studio_data import DATABASE, MIGRATIONS, migrate
 from autoxgb.validation.splitter import parse_gap
 from autoxgb.assistant import ConversationalAssistant, SuggestionsEngine
@@ -74,8 +74,18 @@ def create_app(
             loopback names unless ``AUTOXGB_ALLOWED_HOSTS`` says otherwise.
     """
 
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        try:
+            yield
+        finally:
+            jobs.close()
+
     app = FastAPI(
-        title="AutoXGBoost API", description="ML API for AutoXGBoost Studio", version="1.0.0"
+        lifespan=lifespan,
+        title="AutoXGBoost API",
+        description="ML API for AutoXGBoost Studio",
+        version="1.0.0",
     )
 
     # Cross-origin policy. The API has no authentication, so only the Studio's own
@@ -115,6 +125,8 @@ def create_app(
         migrate(db, data_path)
     models_dir.mkdir(exist_ok=True)
     datasets_dir.mkdir(exist_ok=True)
+
+    jobs = JobRunner(db_path, logger, metrics=metrics)
 
     def get_db():
         conn = sqlite3.connect(str(db_path))
@@ -325,6 +337,15 @@ def create_app(
         """Delete a dataset."""
         conn = get_db()
         c = conn.cursor()
+        c.execute("BEGIN IMMEDIATE")
+        if c.execute(
+            "SELECT 1 FROM experiments WHERE dataset_id=? AND status IN ('queued','running','cancelling')",
+            (dataset_id,),
+        ).fetchone():
+            conn.close()
+            raise HTTPException(
+                status_code=409, detail="Cancel training before deleting the dataset"
+            )
         row = c.execute("SELECT filepath FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
 
         if not row:
@@ -442,6 +463,7 @@ def create_app(
     @api.get("/experiments")
     async def list_experiments():
         """List all experiments."""
+        jobs.recover()
         conn = get_db()
         c = conn.cursor()
         rows = c.execute(
@@ -474,6 +496,7 @@ def create_app(
     @api.get("/experiments/{experiment_id}")
     async def get_experiment(experiment_id: int):
         """Get experiment by ID."""
+        jobs.recover()
         conn = get_db()
         c = conn.cursor()
         row = c.execute(
@@ -500,7 +523,7 @@ def create_app(
         return e
 
     @api.post("/experiments")
-    async def create_experiment(request: TrainRequest, background_tasks: BackgroundTasks):
+    async def create_experiment(request: TrainRequest):
         """Create and start a new experiment."""
         try:
             _, duration = parse_gap(request.gap)
@@ -520,16 +543,6 @@ def create_app(
         if request.split_by == "period" and not request.timestamp_column:
             raise HTTPException(status_code=422, detail="Period splits require a timestamp_column")
 
-        # Get dataset
-        conn = get_db()
-        c = conn.cursor()
-        dataset = c.execute("SELECT * FROM datasets WHERE id = ?", (request.dataset_id,)).fetchone()
-
-        if not dataset:
-            conn.close()
-            raise HTTPException(status_code=404, detail="Dataset not found")
-
-        # Create experiment record
         config = {
             "n_trials": request.n_trials,
             "test_size": request.test_size,
@@ -541,235 +554,47 @@ def create_app(
             "frequency": request.frequency,
         }
 
-        c.execute(
-            """
-            INSERT INTO experiments (name, dataset_id, target_column, task, status, config)
-            VALUES (?, ?, ?, ?, 'running', ?)
-        """,
-            (
-                request.name,
-                request.dataset_id,
-                request.target_column,
-                request.task,
-                json.dumps(config),
-            ),
-        )
-        experiment_id = c.lastrowid
-        conn.commit()
-        conn.close()
-
-        # Run training in background thread
-        def run_training():
-            train_experiment_sync(
-                experiment_id,
-                dataset["filepath"],
-                request.target_column,
-                request.task,
-                request.n_trials,
-                request.test_size,
-                get_db,
-                models_dir,
-                time_column=request.timestamp_column,
-                split_by=request.split_by,
-                entity_column=request.entity_column,
-                gap=request.gap,
+        def insert(db: sqlite3.Connection) -> int:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute(
+                "SELECT 1 FROM datasets WHERE id=?", (request.dataset_id,)
+            ).fetchone():
+                raise HTTPException(status_code=404, detail="Dataset not found")
+            cursor = db.execute(
+                """INSERT INTO experiments (name, dataset_id, target_column, task, status, config)
+                   VALUES (?, ?, ?, ?, 'queued', ?)""",
+                (
+                    request.name,
+                    request.dataset_id,
+                    request.target_column,
+                    request.task,
+                    json.dumps(config),
+                ),
             )
+            assert cursor.lastrowid is not None
+            return cursor.lastrowid
 
-        background_tasks.add_task(run_training)
-
+        key = jobs.submit(train_experiment, {}, create_experiment=insert)
+        with closing(get_db()) as db:
+            experiment_id = db.execute(
+                "SELECT experiment_id FROM training_jobs WHERE job_id=?", (key,)
+            ).fetchone()[0]
         return {
             "id": experiment_id,
             "name": request.name,
-            "status": "running",
-            "message": "Training started",
+            "status": "queued",
+            "message": "Training queued",
         }
 
-    def train_experiment_sync(
-        experiment_id: int,
-        dataset_path: str,
-        target_column: str,
-        task: Optional[str],
-        n_trials: int,
-        test_size: float,
-        get_db_func,
-        models_dir_path,
-        time_column: Optional[str] = None,
-        split_by: str = "row",
-        gap: int | str = 0,
-        entity_column: Optional[str] = None,
-    ):
-        """Run training for an experiment (synchronous)."""
-
-        def transition(status: str) -> None:
-            logger.info("Training %s", status, extra={"job_id": experiment_id})
-            if metrics is not None:
-                metrics.jobs.labels(status).inc()
-
-        transition("running")
-        try:
-            conn = get_db_func()
-        except sqlite3.Error:
-            transition("failed")
-            raise
-        c = conn.cursor()
-
-        def update_progress(progress: int, message: str, status: str = "running"):
-            """Update experiment progress in database."""
-            c.execute(
-                """
-                UPDATE experiments SET progress = ?, message = ?, status = ? WHERE id = ?
-            """,
-                (progress, message, status, experiment_id),
-            )
-            conn.commit()
-
-        try:
-            update_progress(5, "Loading data...")
-
-            # Load data
-            filepath = data_path / dataset_path
-            df = pd.read_csv(filepath) if filepath.suffix == ".csv" else pd.read_parquet(filepath)
-
-            update_progress(10, "Preparing features...")
-
-            X = df.drop(columns=[target_column])
-            y = df[target_column]
-
-            # Determine task
-            actual_task = task
-            if actual_task is None or actual_task == "auto":
-                if y.dtype == "object" or y.nunique() < 20:
-                    actual_task = "classification"
-                else:
-                    actual_task = "regression"
-
-            update_progress(20, f"Training {actual_task} model...")
-
-            # Train (walk-forward validation when a time column is given)
-            trainer = AutoXGBTrainer(
-                task=actual_task,
-                n_trials=n_trials,
-                time_column=time_column or None,
-                split_by=split_by,
-                entity_column=entity_column,
-                gap=gap,
-            )
-
-            def on_trial(p: Dict[str, Any]):
-                if metrics is not None and p.get("duration_seconds") is not None:
-                    metrics.trials.observe(p["duration_seconds"])
-                pct = 20 + int(60 * p["trial"] / max(1, p["n_trials"]))
-                best = p.get("best_value")
-                best_txt = f", best {p['metric']} {abs(best):.4f}" if best is not None else ""
-                update_progress(pct, f"Optuna trial {p['trial']}/{p['n_trials']}{best_txt}")
-
-            started = perf_counter()
-            trainer.fit(X, y, test_size=test_size, progress_callback=on_trial)
-            training_seconds = perf_counter() - started
-
-            update_progress(80, "Evaluating model...")
-
-            # Get metrics from training_metrics attribute
-            training_metrics = trainer.training_metrics or {}
-
-            # Save model
-            model_path = models_dir_path / f"experiment_{experiment_id}.pkl"
-            trainer.save(str(model_path))
-
-            update_progress(90, "Computing SHAP feature importance...")
-
-            # Mean |SHAP| on the held-out rows; fall back to XGBoost gain importance
-            feature_importance = []
-            try:
-                from autoxgb.explainability.shap_analyzer import SHAPAnalyzer
-
-                assert trainer.preprocessor is not None and trainer.holdout_features_ is not None
-                X_hold = trainer.preprocessor.transform(trainer.holdout_features_)
-                if len(X_hold) > 500:
-                    X_hold = X_hold.sample(n=500, random_state=0)
-                analyzer = SHAPAnalyzer(trainer.model).fit(X_hold)
-                analyzer.explain(X_hold)
-                imp = analyzer.get_feature_importance().head(20)
-                feature_importance = [
-                    {"feature": r.feature, "importance": float(r.importance), "kind": "mean_abs_shap"}  # type: ignore[arg-type]  # pandas-stubs: itertuples fields are Scalar
-                    for r in imp.itertuples()
-                ]
-            except Exception:
-                if trainer.model is not None and trainer.feature_names:
-                    importances = trainer.model.feature_importances_
-                    feature_importance = [
-                        {"feature": name, "importance": float(imp), "kind": "gain"}
-                        for name, imp in sorted(
-                            zip(trainer.feature_names, importances),
-                            key=lambda x: x[1],
-                            reverse=True,
-                        )[:20]
-                    ]
-
-            # Validation scheme + walk-forward folds live in the experiment config
-            row = c.execute(
-                "SELECT config FROM experiments WHERE id = ?", (experiment_id,)
+    @api.post("/train/{experiment_id}/cancel")
+    async def cancel_training(experiment_id: int):
+        with closing(get_db()) as db:
+            row = db.execute(
+                "SELECT job_id FROM training_jobs WHERE experiment_id=?", (experiment_id,)
             ).fetchone()
-            config = json.loads(row["config"]) if row and row["config"] else {}
-            config["training_seconds"] = training_seconds
-            config["validation"] = trainer.validation_summary()
-            config["walk_forward"] = trainer.walk_forward_results
-            c.execute(
-                "UPDATE experiments SET config = ? WHERE id = ?",
-                (json.dumps(config, default=str), experiment_id),
-            )
-
-            update_progress(95, "Saving results...")
-
-            # Update experiment
-            c.execute(
-                """
-                UPDATE experiments
-                SET status = 'completed', progress = 100, metrics = ?, model_path = ?,
-                    feature_importance = ?, completed_at = ?, task = ?, message = ?
-                WHERE id = ?
-            """,
-                (
-                    json.dumps(training_metrics),
-                    model_path.relative_to(data_path).as_posix(),
-                    json.dumps(feature_importance),
-                    datetime.now(timezone.utc).isoformat(),
-                    actual_task,
-                    "Training complete!",
-                    experiment_id,
-                ),
-            )
-
-            # Create model record
-            c.execute(
-                """
-                INSERT INTO models (name, experiment_id, filepath, task, metrics)
-                VALUES (?, ?, ?, ?, ?)
-            """,
-                (
-                    f"Model from Experiment {experiment_id}",
-                    experiment_id,
-                    model_path.relative_to(data_path).as_posix(),
-                    actual_task,
-                    json.dumps(training_metrics),
-                ),
-            )
-
-            conn.commit()
-            transition("completed")
-
-        except Exception as e:
-            transition("failed")
-            c.execute(
-                """
-                UPDATE experiments SET status = 'failed', message = ?, progress = 0 WHERE id = ?
-            """,
-                (str(e), experiment_id),
-            )
-            conn.commit()
-
-        finally:
-            conn.close()
+        if not row:
+            raise HTTPException(status_code=404, detail="Training job not found")
+        return {"experimentId": experiment_id, "status": jobs.cancel(row[0])}
 
     @api.get("/experiments/{experiment_id}/model-card")
     async def get_model_card(experiment_id: int):
@@ -855,6 +680,16 @@ def create_app(
         """Delete an experiment."""
         conn = get_db()
         c = conn.cursor()
+        c.execute("BEGIN IMMEDIATE")
+        if c.execute(
+            "SELECT 1 FROM experiments WHERE id=? AND status IN ('queued','running','cancelling')",
+            (experiment_id,),
+        ).fetchone():
+            conn.close()
+            raise HTTPException(
+                status_code=409, detail="Cancel training before deleting the experiment"
+            )
+        c.execute("DELETE FROM training_jobs WHERE experiment_id=?", (experiment_id,))
         c.execute("DELETE FROM experiments WHERE id = ?", (experiment_id,))
         conn.commit()
         conn.close()
@@ -863,6 +698,7 @@ def create_app(
     @api.get("/train/{experiment_id}/status")
     async def get_training_status(experiment_id: int):
         """Get training status."""
+        jobs.recover()
         conn = get_db()
         c = conn.cursor()
         row = c.execute("SELECT * FROM experiments WHERE id = ?", (experiment_id,)).fetchone()
