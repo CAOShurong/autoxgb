@@ -316,6 +316,13 @@ def create_server(
 
     @mcp.tool(annotations=READ_ONLY)
     @_log_tool
+    def check_stability(model_id: str, path: str) -> dict[str, Any]:
+        """Compare score and numeric feature distributions with the training sample.
+        Returns PSI values and a Markdown report. No outcome column is required."""
+        return ws.monitor(model_id, path)
+
+    @mcp.tool(annotations=READ_ONLY)
+    @_log_tool
     def explain_model(
         model_id: str,
         path: str | None = None,

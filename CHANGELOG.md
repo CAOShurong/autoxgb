@@ -17,6 +17,8 @@ package and the command stay `autoxgb`.
 
 ### Added
 
+- Compare scores and numeric inputs with the development sample using
+  `autoxgb monitor`, `Workspace.monitor` or the `check_stability` MCP tool (#36).
 - Set monotone constraints by numeric feature name in the trainer, sklearn
   estimators, CLI, workspace and MCP. Model cards show the directions (#34).
 - Binary holdout Brier scores and reliability tables. Optional sigmoid or

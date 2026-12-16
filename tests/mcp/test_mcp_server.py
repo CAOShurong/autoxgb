@@ -28,6 +28,7 @@ EXPECTED_TOOLS = {
     "get_model",
     "predict",
     "explain_model",
+    "check_stability",
     "generate_model_card",
 }
 
@@ -151,6 +152,18 @@ def test_full_tool_flow(tmp_path, credit_csv):
             )
             assert pred["n_rows"] == 1 and len(pred["probabilities"][0]) == 2
 
+            current = tmp_path / "current.csv"
+            pd.read_csv(credit_csv).drop(columns="default").to_csv(current, index=False)
+            stability = _payload(
+                await c.call_tool("check_stability", {"model_id": model_id, "path": str(current)})
+            )
+            assert stability["development_rows"] == manifest["n_rows"]
+            assert stability["current_rows"] == 360
+            assert set(stability["features"]) == {"income", "late_payments", "utilization_rate"}
+            assert list(stability["scores"]) == ["raw P(1)"]
+            assert stability["thresholds"] == [0.1, 0.25]
+            assert stability["source"] in stability["markdown"]
+
             exp = _payload(await c.call_tool("explain_model", {"model_id": model_id, "top_k": 3}))
             assert len(exp["top_features"]) == 3
 
@@ -164,6 +177,7 @@ def test_full_tool_flow(tmp_path, credit_csv):
 
             card = _payload(await c.call_tool("generate_model_card", {"model_id": model_id}))
             assert "walk-forward" in card["markdown"].lower()
+            assert "Score PSI uses raw P(1)" in card["markdown"]
             assert "## Reproducibility" in card["markdown"]
             assert manifest["data_sha256"] in card["markdown"]
             assert Path(card["path"]).exists()

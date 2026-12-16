@@ -176,6 +176,7 @@ class AutoXGBTrainer:
         self.best_params: Optional[Dict[str, Any]] = None
         self.training_metrics: Optional[Dict[str, float]] = None
         self.manifest: dict[str, Any] | None = None
+        self.stability_reference: dict[str, Any] | None = None
         self.label_encoder: Optional[LabelEncoder] = None
         self.classes_: Optional[np.ndarray] = None
         self.walk_forward_results: Optional[Dict[str, Any]] = None
@@ -819,6 +820,24 @@ class AutoXGBTrainer:
         self.training_metrics = self._evaluate(task, self.model, X_val_encoded, y_val.values)
         self.holdout_features_ = X_val
 
+        # Fit raw feature bins before imputation, using exactly the final model's rows.
+        # Numeric flags may have been treated as categorical by the encoder.
+        from autoxgb.mlops.drift_detector import numeric_reference
+
+        self.stability_reference = {
+            "rows": len(X_train),
+            "features": {
+                col: numeric_reference(series.to_numpy(dtype=float, na_value=np.nan))
+                for col, series in X_train.select_dtypes(include="number").items()
+            },
+            "scores": {
+                name: numeric_reference(values)
+                for name, values in self._stability_scores(X_train_encoded).items()
+            },
+        }
+
+        self.validation_info["stability_scores"] = list(self.stability_reference["scores"])
+
         # Map the final training rows back to the original inputs, before label
         # encoding and removal of time/entity columns. Never fingerprint the holdout.
         positions = order[X_train.index] if time_aware else X_train.index
@@ -904,7 +923,10 @@ class AutoXGBTrainer:
         if self.task != "classification":
             raise ValueError("predict_proba only available for classification tasks")
         X_encoded = self._encode(X)
-        assert self.model is not None  # checked by _encode()
+        return self._probabilities(X_encoded)
+
+    def _probabilities(self, X_encoded: pd.DataFrame) -> np.ndarray:
+        assert self.model is not None
         proba = self.model.predict_proba(X_encoded)
         return proba if self.calibrator_ is None else self._calibrated_proba(proba[:, 1])
 
@@ -912,6 +934,33 @@ class AutoXGBTrainer:
         assert self.calibrator_ is not None
         positive = calibrate(self.calibrator_, scores)
         return np.column_stack((1 - positive, positive))
+
+    def _stability_scores(self, encoded: pd.DataFrame) -> dict[str, np.ndarray]:
+        """Use the same scale as predict or predict_proba, including calibration."""
+        assert self.model is not None
+        if self.task != "classification":
+            return {"raw prediction": self.model.predict(encoded)}
+        proba = self._probabilities(encoded)
+        scale = "calibrated" if self.calibrator_ is not None else "raw"
+        assert self.classes_ is not None
+        indices = [1] if proba.shape[1] == 2 else range(proba.shape[1])
+        return {f"{scale} P({self.classes_[i]})": proba[:, i] for i in indices}
+
+    def monitor(self, X: pd.DataFrame) -> dict[str, Any]:
+        """Compare an unlabelled batch with the saved tabular training distribution."""
+        from autoxgb.reporting.stability import stability_report
+
+        if self.stability_reference is None:
+            raise ValueError("No stability reference saved. Please retrain the tabular model.")
+        if X.empty:
+            raise ValueError("Cannot monitor an empty sample")
+        if self.preprocessor is not None:
+            required = self.preprocessor.numerical_cols_ + self.preprocessor.categorical_cols_
+            missing = [col for col in required if col not in X]
+            if missing:
+                raise ValueError(f"Missing model inputs: {missing}")
+        scores = self._stability_scores(self._encode(X))
+        return stability_report(self.stability_reference, X, scores)
 
     def fit_temporal(
         self,
@@ -967,6 +1016,7 @@ class AutoXGBTrainer:
             )
 
         self.task = "forecasting"
+        self.stability_reference = None
         self.is_temporal = True
         self.time_column = timestamp_col
 
@@ -1148,6 +1198,7 @@ class AutoXGBTrainer:
             "best_params": self.best_params,
             "training_metrics": self.training_metrics,
             "manifest": self.manifest,
+            "stability_reference": self.stability_reference,
             "n_trials": self.n_trials,
             "time_column": self.time_column,
             "random_seed": self.random_seed,
@@ -1222,6 +1273,7 @@ class AutoXGBTrainer:
         trainer.best_params = save_dict.get("best_params")
         trainer.training_metrics = save_dict.get("training_metrics")
         trainer.manifest = save_dict.get("manifest")
+        trainer.stability_reference = save_dict.get("stability_reference")
         if trainer.manifest:
             warn_on_version_change(trainer.manifest)
         trainer.temporal_forecaster = save_dict.get("temporal_forecaster")

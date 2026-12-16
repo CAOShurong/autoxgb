@@ -267,6 +267,8 @@ class ModelCardGenerator:
             sections.append(self._generate_performance())
 
         validation = self.training_details.get("validation_info") or {}
+        if scores := validation.get("stability_scores"):
+            sections.append("## Stability monitoring\n\nScore PSI uses " + ", ".join(scores) + ".")
         if calibration := validation.get("calibration"):
             sections.append(self._generate_calibration(calibration))
 

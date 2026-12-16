@@ -286,3 +286,41 @@ def test_missing_numerical_and_categorical_features_reported_as_drift():
     assert "cat" in cat_res["drifted_features"]
     assert cat_res["drift_score"] == pytest.approx(0.5)
     assert cat_res["overall_drift"] is True
+
+
+def test_numeric_psi_uses_frozen_bins_and_keeps_both_tails():
+    from autoxgb.mlops.drift_detector import numeric_reference, population_stability
+
+    ref = numeric_reference(np.arange(100.0))
+    assert len(ref["cuts"]) == 9
+    assert ref["shares"] == pytest.approx([0.1] * 10 + [0.0])
+    # Only the first two deciles change, from (10%, 10%) to (5%, 15%).
+    current = np.r_[np.arange(5.0), np.arange(10.0, 15.0), np.arange(10.0, 100.0)]
+    current[0], current[-1] = -1e6, 1e6
+    assert population_stability(ref, current) == pytest.approx(0.05 * np.log(3))
+    assert population_stability(ref, np.arange(100.0)) == pytest.approx(0.0)
+
+
+def test_discrete_psi_separates_unseen_values_and_missing():
+    from autoxgb.mlops.drift_detector import numeric_reference, population_stability
+
+    ref = numeric_reference(np.array([1.0, 1.0, 3.0, np.nan]))
+    assert ref["values"] == [1.0, 3.0]
+    assert ref["shares"] == [0.5, 0.25, 0, 0.25]
+    assert population_stability(ref, np.array([3.0, 1.0, np.nan, 1.0])) == 0
+    # Missing stays at 25%. A previously unseen value replaces the entire 3.0 bin.
+    shifted = np.array([2.0, 1.0, np.nan, 1.0])
+    assert population_stability(ref, shifted) == pytest.approx(
+        2 * (0.25 - 1e-4) * np.log(0.25 / 1e-4)
+    )
+    assert population_stability(ref, np.array([3.0, 1.0, 1.0, 1.0])) > 0
+
+
+@pytest.mark.parametrize("value", [np.nan, 1.0])
+def test_constant_psi_reports_new_values(value):
+    from autoxgb.mlops.drift_detector import numeric_reference, population_stability
+
+    baseline = np.full(30, value)
+    ref = numeric_reference(baseline)
+    assert population_stability(ref, baseline) == 0.0
+    assert 0 < population_stability(ref, np.full(10, 2.0)) < np.inf
