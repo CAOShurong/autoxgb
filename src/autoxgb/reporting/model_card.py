@@ -9,6 +9,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 
+FOLD_TUNING_NOTE = (
+    "These folds were used for tuning, so their scores may be optimistic. "
+    "Use the out-of-time holdout to assess performance."
+)
+
 # Confusion-matrix cells are counts; never print them as 0.0000.
 _COUNT_METRICS = frozenset(
     {"true_negatives", "false_positives", "false_negatives", "true_positives"}
@@ -392,11 +397,15 @@ class ModelCardGenerator:
         """Generate performance section."""
         sections = ["## Performance Metrics\n"]
 
+        info = self.training_details.get("validation_info") or {}
+        tuned_on_folds = info.get("strategy") in ("walk_forward", "purged_kfold")
         for dataset, metrics in self.performance_metrics.items():
             title = dataset[:1].upper() + dataset[1:]
             if dataset.lower() in ("validation", "train", "training", "test", "holdout"):
                 title += " Set"
             sections.append(f"### {title}\n")
+            if tuned_on_folds and dataset in ("walk-forward", "purged k-fold"):
+                sections.append(f"{FOLD_TUNING_NOTE}\n")
             for metric, value in metrics.items():
                 is_count = metric in _COUNT_METRICS or metric.endswith("_count")
                 if (

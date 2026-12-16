@@ -546,6 +546,8 @@ def test_purged_cli_and_saved_parameters(tmp_path):
     )
     assert result.exit_code == 0, result.output
     assert "Purged k-fold" in result.output
+    caption = " ".join(result.output.split())
+    assert "used for tuning" in caption and "optimistic" in caption
     saved = AutoXGBTrainer.load(output / "model.pkl")
     assert (saved.cv, saved.label_horizon, saved.embargo) == ("purged_kfold", 2, 1)
     assert saved.validation_summary()["label_horizon"] == 2

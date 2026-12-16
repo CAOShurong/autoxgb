@@ -217,6 +217,13 @@
               </template>
             </p>
             <table v-if="walkForwardOf(selectedExperiment)" class="w-full text-sm">
+              <caption
+                v-if="['walk_forward', 'purged_kfold'].includes(validationOf(selectedExperiment).strategy)"
+                class="caption-bottom pt-2 text-left text-gray-600 dark:text-gray-400"
+              >
+                These folds were used for tuning, so their scores may be optimistic.
+                Use the out-of-time holdout to assess performance.
+              </caption>
               <thead>
                 <tr class="border-b border-gray-200 dark:border-gray-700 text-left text-gray-500">
                   <th class="py-1 pr-4">Fold</th>

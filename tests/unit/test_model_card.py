@@ -224,6 +224,26 @@ def test_confusion_counts_render_as_integers_and_sections_are_separated():
     assert "- **true_negatives:** 2,251" in card
     assert "- **precision:** 0.0000" in card
     assert "- **true_negatives:** 2,251\n\n### Walk-forward" in card
+    assert "used for tuning" not in card
+
+
+@pytest.mark.parametrize(
+    ("strategy", "dataset"),
+    [("walk_forward", "walk-forward"), ("purged_kfold", "purged k-fold")],
+)
+def test_tuning_note_is_next_to_fold_scores_only(strategy, dataset):
+    card = ModelCardGenerator(model_name="run")
+    card.add_training_details(n_samples=80, validation_info={"strategy": strategy})
+    card.add_performance_metrics({"roc_auc": 0.6}, dataset="out-of-time holdout")
+    card.add_performance_metrics({"roc_auc": 0.7}, dataset=dataset)
+
+    performance = card.generate().split("## Performance Metrics\n")[1].split("\n## ")[0]
+    holdout, folds = performance.split(f"### {dataset.capitalize()}\n")
+    assert "optimistic" not in holdout
+    assert "**roc_auc:** 0.6000" in holdout
+    assert "used for tuning" in folds and "optimistic" in folds
+    assert "out-of-time holdout" in folds
+    assert "**roc_auc:** 0.7000" in folds
 
 
 def test_model_card_distinguishes_missing_values_from_zero():

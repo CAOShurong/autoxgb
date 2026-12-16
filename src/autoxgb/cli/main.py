@@ -202,12 +202,17 @@ def train(
     if wf:
         from rich.table import Table
 
+        from autoxgb.reporting.model_card import FOLD_TUNING_NOTE
+
         preferred = [trainer.optimisation_metric, "accuracy", "roc_auc", "log_loss", "rmse", "mae"]
         keys = [k for k in dict.fromkeys(preferred) if k is not None and k in wf["mean"]][:4]
         scheme = "Walk-forward folds"
         if info["strategy"] == "purged_kfold":
             scheme = f"Purged k-fold (label_horizon={label_horizon}, embargo={embargo})"
-        table = Table(title=f"{scheme} (tuning metric: {trainer.optimisation_metric})")
+        table = Table(
+            title=f"{scheme} (tuning metric: {trainer.optimisation_metric})",
+            caption=FOLD_TUNING_NOTE,
+        )
         table.add_column("fold", justify="right")
         table.add_column("train rows", justify="right")
         table.add_column("test window")
