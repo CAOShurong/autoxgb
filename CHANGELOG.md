@@ -16,6 +16,10 @@ package and the command stay `autoxgb`.
   to the data directory on start-up. [Back up before upgrading](docs/upgrading.md).
 
 ### Added
+
+- Binary holdout Brier scores and reliability tables. Optional sigmoid or
+  isotonic calibration uses walk-forward predictions and survives save/load
+  and MLflow export. ONNX rejects calibrated models (#33).
 - Report precision and recall at alert budgets for binary models. The fraud
   template selects a prediction cutoff from training folds and records the
   resulting alert rate on the holdout.

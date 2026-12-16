@@ -263,6 +263,10 @@ class ModelCardGenerator:
         if self.performance_metrics:
             sections.append(self._generate_performance())
 
+        validation = self.training_details.get("validation_info") or {}
+        if calibration := validation.get("calibration"):
+            sections.append(self._generate_calibration(calibration))
+
         if self.gains_table:
             sections.append(self._generate_gains_table())
 
@@ -423,6 +427,7 @@ class ModelCardGenerator:
             sections.append(
                 f"Workspace predictions flag scores at or above {point['threshold']:.6g}. "
                 f"The cutoff was chosen on the {point['source']} ({point['rows']} rows). "
+                f"Score scale: {point.get('scale', 'raw')}. "
                 f"Target alert rate: {point['budget']:.2%}. "
                 f"Holdout alert rate at that cutoff: {point['holdout_alert_rate']:.2%}.\n"
             )
@@ -449,6 +454,42 @@ class ModelCardGenerator:
             sections.append("")  # blank line so the next heading renders
 
         return "\n".join(sections)
+
+    @staticmethod
+    def _generate_calibration(info: dict[str, Any]) -> str:
+        lines = ["## Probability calibration (holdout)", ""]
+        if info["method"]:
+            lines.append(
+                f"Fitted {info['method']} on {info['rows']:,} pooled walk-forward predictions. "
+                "Fold models saw less history than the final model. Compare both scores below."
+            )
+            lines.append("SHAP values explain the underlying model before calibration.")
+            if info.get("fallback"):
+                lines.append(info["fallback"])
+        else:
+            lines.append("No calibration was fitted.")
+        lines.append(
+            "Lower Brier scores are better. Each table groups the same holdout by its own "
+            "predicted probabilities, highest first. Ties stay together."
+        )
+        for key in ("raw", "calibrated"):
+            if key not in info:
+                continue
+            result = info[key]
+            lines.extend(
+                [
+                    "",
+                    f"### {key.title()} probabilities (Brier score {result['brier_score']:.6f})",
+                    "",
+                    "| Count | Mean predicted | Observed positive rate |",
+                    "| ---: | ---: | ---: |",
+                ]
+            )
+            for band in result["bands"]:
+                lines.append(
+                    f"| {band['count']} | {band['expected']:.2%} | {band['observed']:.2%} |"
+                )
+        return "\n".join(lines)
 
     def _generate_gains_table(self) -> str:
         def display(value: Optional[float], *, percent: bool = False) -> str:

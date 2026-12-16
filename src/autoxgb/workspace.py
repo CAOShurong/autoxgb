@@ -178,6 +178,7 @@ class Workspace:
         device: str | None = None,
         optuna_jobs: int = 1,
         early_stopping_rounds: int | None = None,
+        calibration: str | None = None,
     ) -> dict[str, Any]:
         """Train a model and register it in the workspace. Returns the model record."""
         df = self.load_data(data_path)
@@ -219,6 +220,7 @@ class Workspace:
             n_jobs=n_jobs,
             device=device,
             optuna_jobs=optuna_jobs,
+            calibration=calibration,
             early_stopping_rounds=early_stopping_rounds,
             random_seed=random_seed,
             n_splits=n_splits,

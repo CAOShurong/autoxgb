@@ -193,7 +193,8 @@ def test_fraud_template_parses_string_timestamps():
     assert out["transaction_time"].tolist() == df["transaction_time"].tolist()
 
 
-def test_fraud_cutoff_uses_training_only_and_survives_reload(tmp_path):
+@pytest.mark.parametrize("calibration", [None, "isotonic"])
+def test_fraud_cutoff_uses_training_only_and_survives_reload(tmp_path, calibration):
     from autoxgb.workspace import Workspace
 
     rng = np.random.default_rng(21)
@@ -219,6 +220,7 @@ def test_fraud_cutoff_uses_training_only_and_survives_reload(tmp_path):
             n_splits=2,
             random_seed=0,
             template="finance_fraud_detection",
+            calibration=calibration,
         )
 
     meta = train()
@@ -233,6 +235,17 @@ def test_fraud_cutoff_uses_training_only_and_survives_reload(tmp_path):
     assert trainer.validation_info["operating_point"] == point
     assert trainer.training_metrics == meta["metrics"]
     card = ws.model_card(model_id)["markdown"]
+    info = meta["validation"]["calibration"]
+    assert "## Probability calibration" in card and "Raw" in card
+    assert f"{info['raw']['brier_score']:.6f}" in card
+    if calibration:
+        assert info["method"] == "sigmoid"
+        assert info["fallback"] in card and "1,000" in card
+        assert point["scale"] == "calibrated"
+        assert f"{info['calibrated']['brier_score']:.6f}" in card
+    else:
+        assert "calibrated" not in info
+        assert point["scale"] == "raw"
     assert "0.5" in card and "last walk-forward fold" in card
     assert "precision_at_2pct" in card
     assert f"Target alert rate: {point['budget']:.2%}" in card
@@ -241,6 +254,8 @@ def test_fraud_cutoff_uses_training_only_and_survives_reload(tmp_path):
     # Use full-precision scores for the comparison, even for tied probabilities.
     X = FraudDetectionTemplate().engineer_features(df.drop(columns="label"))
     scores = trainer.predict_proba(X)[:, 1].astype(float)
+    truth = (df["label"].to_numpy()[400:] == "yes").astype(int)
+    assert meta["metrics"]["brier_score"] == pytest.approx(np.mean((scores[400:] - truth) ** 2))
     expected = np.where(scores >= point["threshold"], "yes", "no")
     assert point["holdout_alert_rate"] == np.mean(expected[400:] == "yes")
     assert np.any(expected != trainer.predict(X))

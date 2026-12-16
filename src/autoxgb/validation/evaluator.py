@@ -88,6 +88,7 @@ def gains_table(y_true: np.ndarray, scores: np.ndarray, n_bands: int = 10) -> pd
                 "count": count,
                 "bads": bads,
                 "bad_rate": bads / count,
+                "mean_score": float(scores[start:end].mean()),
                 "cum_bads_pct": 100 * tpr,
                 "cum_goods_pct": 100 * fpr,
                 "ks": tpr - fpr,
@@ -95,6 +96,17 @@ def gains_table(y_true: np.ndarray, scores: np.ndarray, n_bands: int = 10) -> pd
         )
         start = end
     return pd.DataFrame(rows)
+
+
+def calibration_report(y_true: np.ndarray, scores: np.ndarray, bands: pd.DataFrame) -> dict:
+    """Use the same tie-preserving deciles as the holdout gains table."""
+    return {
+        "brier_score": float(np.mean((scores.astype(float) - y_true) ** 2)),
+        "bands": [
+            {"count": row.count, "expected": row.mean_score, "observed": row.bad_rate}
+            for row in bands.itertuples()
+        ],
+    }
 
 
 class ModelEvaluator:

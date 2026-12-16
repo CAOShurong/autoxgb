@@ -45,6 +45,7 @@ class _AutoXGBBase(BaseEstimator):
         device: str | None = None,
         optuna_jobs: int = 1,
         early_stopping_rounds: int | None = None,
+        calibration: str | None = None,
     ) -> None:
         self.n_trials = n_trials
         self.pruning = pruning
@@ -52,6 +53,7 @@ class _AutoXGBBase(BaseEstimator):
         self.device = device
         self.optuna_jobs = optuna_jobs
         self.early_stopping_rounds = early_stopping_rounds
+        self.calibration = calibration
         self.metric = metric
         self.time_column = time_column
         self.split_by = split_by
@@ -70,6 +72,7 @@ class _AutoXGBBase(BaseEstimator):
             n_jobs=self.n_jobs,
             device=self.device,
             optuna_jobs=self.optuna_jobs,
+            calibration=self.calibration,
             early_stopping_rounds=self.early_stopping_rounds,
             metric=self.metric,
             time_column=self.time_column,

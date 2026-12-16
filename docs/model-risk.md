@@ -62,6 +62,34 @@ target with the holdout alert rate at that cutoff to check for drift. If there
 are no distinct out-of-fold scores, the card explains why predictions keep the
 0.5 default.
 
+### Probability calibration
+
+`AutoXGBTrainer`, `AutoXGBClassifier` and `Workspace.train` accept
+`calibration="sigmoid"` or `"isotonic"` for binary classification with a
+`time_column` and at least two walk-forward folds. The default is `None`.
+Use `split_by="period"` to keep equal dates together. Explicit validation sets,
+random splits and purged k-fold do not provide the required past-only folds.
+
+Each fold model scores its validation rows using preprocessing fitted on its
+training window. The mapping uses these pooled scores and labels, never the
+final holdout. Both classes must occur in the pool. Sigmoid fits logistic
+regression on the log odds. Isotonic fits a nondecreasing curve and falls
+back to sigmoid below 1,000 rows, a [guard against overfitting](https://scikit-learn.org/stable/modules/calibration.html#isotonic).
+The card reports the method used and any fallback. A rare outcome may still
+have too few positives even in a large pool.
+
+The fold models have less history than the final refit. Compare raw and
+calibrated probabilities on the same holdout. Each table groups scores
+separately, so ties can change the band sizes. Compare the mean probability
+with the observed positive fraction in each band. The Brier score averages
+squared probability errors across rows. Calibration can make it worse.
+
+An alert budget uses the last fold on the same probability scale as
+`predict_proba`. Isotonic ties can change the observed alert rate. SHAP
+explains the booster before calibration. Native save/load and MLflow pyfunc
+keep the mapping. ONNX export refuses a calibrated trainer because the graph
+only represents the booster.
+
 ### Limitations
 
 - **Selection bias.** Choosing the winning trial on the same folds can make
