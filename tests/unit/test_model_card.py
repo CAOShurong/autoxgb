@@ -1,5 +1,7 @@
 """Unit tests for ModelCardGenerator."""
 
+import pytest
+
 from autoxgb.reporting.model_card import ModelCardGenerator
 
 
@@ -247,3 +249,77 @@ def test_model_card_distinguishes_missing_values_from_zero():
     assert "Numerical Features" not in text
     assert "Input columns" not in text
     assert "Features after encoding" not in text
+
+
+def test_default_limitations_are_available_on_a_standalone_card(tmp_path):
+    generator = ModelCardGenerator(model_name="standalone")
+    path = generator.save(tmp_path / "card.md")
+    text = path.read_text()
+    assert "## Limitations" in text
+    assert "population or period" in text
+    assert "probability calibration" in text
+    assert "https://github.com/esploro-group/autoxgb/blob/main/docs/model-risk.md" in text
+    assert "tuning scores" not in text
+
+
+@pytest.mark.parametrize("strategy", ["walk_forward", "purged_kfold"])
+def test_fold_limitations_preserve_supplied_notes(strategy):
+    notes = ["Input coverage changed in March."]
+    generator = ModelCardGenerator(model_name="run", task_type="regression")
+    generator.add_training_details(n_samples=80, validation_info={"strategy": strategy})
+    generator.add_limitations(notes)
+    text = generator.generate()
+    assert text.count(notes[0]) == 1
+    assert "tuning scores" in text
+    assert "probability calibration" not in text
+    assert "model-risk.md" in text
+    assert generator.generate() == text
+    assert notes == ["Input coverage changed in March."]
+
+
+def test_empty_notes_and_reused_validation_set():
+    generator = ModelCardGenerator(model_name="run", task_type="regression")
+    generator.add_limitations([])
+    generator.add_training_details(
+        n_samples=12, validation_info={"strategy": "random_holdout", "tuning": "holdout"}
+    )
+    assert "also used for tuning" in generator.generate()
+
+    generator.add_training_details(
+        n_samples=200, validation_info={"strategy": "random_holdout", "tuning": "inner_split"}
+    )
+    text = generator.generate()
+    assert "population or period" in text
+    assert "also used for tuning" not in text
+    assert "tuning scores" not in text
+    assert "probability calibration" not in text
+
+
+def test_selection_and_fallback_caveats_follow_the_recorded_run():
+    generator = ModelCardGenerator(model_name="run")
+    info = {
+        "strategy": "walk_forward",
+        "tuning_metric": "roc_auc",
+        "tuning_mean": 0.75,
+        "pbo": {"probability": 0.0, "complete_trials": 10, "excluded_trials": 0, "blocks": 6},
+        "early_stopping": {"cap": 50, "n_estimators": 50},
+        "folds": [
+            {
+                "fold": 1,
+                "train_end": "2023-10",
+                "test_start": "2023-11",
+                "test_end": "2023-12",
+                "best_iteration": None,
+                "early_stopping_fallback": "too short for a validation slice and gap",
+            }
+        ],
+    }
+    generator.add_training_details(n_samples=80, validation_info=info)
+    limitations = generator.generate().split("## Limitations")[1]
+    assert "within this search" in limitations
+    assert "tree cap" in limitations
+
+    generator.add_training_details(n_samples=80, validation_info={"pbo": {"probability": None}})
+    text = generator.generate()
+    assert "within this search" not in text
+    assert "tree cap" not in text
