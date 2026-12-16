@@ -17,6 +17,10 @@ package and the command stay `autoxgb`.
 
 ### Added
 
+- Claude Code and Codex plugin: `.claude-plugin/` manifests, `.mcp.json` that starts both
+  MCP servers, skills for governed training, model review and model cards, the
+  `/autoxgb:train` and `/autoxgb:doctor` commands, and a setup guide in
+  [docs/agent-harnesses.md](docs/agent-harnesses.md).
 - Pre-fit `missingness_proxy` leakage check in `autoxgb.governance.check_leakage`
   to flag columns whose missingness indicator separates a binary target above
   `proxy_warning` / `proxy_error` (#132).

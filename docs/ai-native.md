@@ -56,6 +56,7 @@ Five properties hold in every governed experiment:
 | Governed MCP tools | `python -m autoxgb.governance.mcp` | Done as a separate server; merge into `autoxgb mcp` in [#124](https://github.com/esploro-group/autoxgb/issues/124) |
 | JSON output from the CLI | `autoxgb train/validate/forecast --json` | Done; governed CLI in [#125](https://github.com/esploro-group/autoxgb/issues/125) |
 | `llms.txt` | [`llms.txt`](../llms.txt) | Done; link check in [#134](https://github.com/esploro-group/autoxgb/issues/134) |
+| Claude Code and Codex plugin (both servers, skills) | `.claude-plugin/`, `.mcp.json`, `skills/` | Done; see [coding agents](agent-harnesses.md) |
 
 ### Python
 

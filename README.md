@@ -287,6 +287,22 @@ reports progress such as `trial 3/10, best roc_auc 0.5415`. Configs for VS Code
 and HTTP, the safety model (workspace, allowlist) and the registry metadata
 are in [docs/mcp.md](docs/mcp.md) and [`mcp/server.json`](mcp/server.json).
 
+## Use it from Claude Code or Codex
+
+The repository is also a plugin for Claude Code and Codex. It starts both MCP servers
+(`autoxgb mcp` and the governed server) and adds skills for training a governed model,
+reviewing a model, and writing its model card. Install AutoXGBoost, then the plugin:
+
+```bash
+uv tool install git+https://github.com/esploro-group/autoxgb
+claude plugin marketplace add esploro-group/autoxgb
+claude plugin install autoxgb@esploro-autoxgb
+# Codex: codex plugin marketplace add esploro-group/autoxgb && codex plugin add autoxgb@esploro-autoxgb
+```
+
+Setup for Codex, Cursor and Gemini CLI, a worked session and troubleshooting are in
+[docs/agent-harnesses.md](docs/agent-harnesses.md).
+
 ## Using autoxgb from an AI agent
 
 An agent can fit hundreds of models in an afternoon and report the best
@@ -400,6 +416,7 @@ See [docs/architecture.md](docs/architecture.md).
 - [CLI reference](docs/cli-reference.md)
 - [MCP server](docs/mcp.md)
 - [AI-native modelling: ledger, sealed holdout, leakage checks](docs/ai-native.md)
+- [Coding agents: Claude Code, Codex, Cursor, Gemini CLI](docs/agent-harnesses.md)
 - [Integrations](docs/integrations.md)
 - [Data handling](docs/data-handling.md)
 - [Versioning and compatibility](docs/versioning.md)
