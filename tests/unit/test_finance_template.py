@@ -191,3 +191,109 @@ def test_fraud_template_parses_string_timestamps():
     assert out["is_weekend"].tolist() == [0, 1]
     # The original column is left as it was.
     assert out["transaction_time"].tolist() == df["transaction_time"].tolist()
+
+
+def test_fraud_cutoff_uses_training_only_and_survives_reload(tmp_path):
+    from autoxgb.workspace import Workspace
+
+    rng = np.random.default_rng(21)
+    amount = rng.uniform(0, 100, 500)
+    df = pd.DataFrame(
+        {
+            "transaction_time": pd.date_range("2024-01-01", periods=500, freq="h"),
+            "transaction_amount": amount,
+            "merchant_category": "online",
+            "label": np.where(amount + rng.normal(0, 20, len(amount)) > 97, "yes", "no"),
+        }
+    )
+    data = tmp_path / "transactions.csv"
+    ws = Workspace(tmp_path / "ws")
+
+    def train():
+        df.sample(frac=1, random_state=1).to_csv(data, index=False)
+        return ws.train(
+            data,
+            "label",
+            time_column="transaction_time",
+            n_trials=1,
+            n_splits=2,
+            random_seed=0,
+            template="finance_fraud_detection",
+        )
+
+    meta = train()
+    model_id = meta["model_id"]
+    point = meta["validation"]["operating_point"]
+    assert point["budget"] == FraudDetectionTemplate.alert_budget
+    assert point["source"] == "last walk-forward fold"
+    assert point["rows"] == meta["validation"]["folds"][-1]["test_rows"]
+    assert meta["metrics"]["classification_threshold"] == 0.5
+    assert "precision_at_2pct" in meta["metrics"]
+    trainer = ws.load_trainer(model_id)
+    assert trainer.validation_info["operating_point"] == point
+    assert trainer.training_metrics == meta["metrics"]
+    card = ws.model_card(model_id)["markdown"]
+    assert "0.5" in card and "last walk-forward fold" in card
+    assert "precision_at_2pct" in card
+    assert f"Target alert rate: {point['budget']:.2%}" in card
+    assert f"Holdout alert rate at that cutoff: {point['holdout_alert_rate']:.2%}" in card
+
+    # Use full-precision scores for the comparison, even for tied probabilities.
+    X = FraudDetectionTemplate().engineer_features(df.drop(columns="label"))
+    scores = trainer.predict_proba(X)[:, 1].astype(float)
+    expected = np.where(scores >= point["threshold"], "yes", "no")
+    assert point["holdout_alert_rate"] == np.mean(expected[400:] == "yes")
+    assert np.any(expected != trainer.predict(X))
+    result = Workspace(tmp_path / "ws").predict(model_id, data_path=data, max_rows=len(df))
+    loaded = pd.read_csv(data)
+    order = pd.to_datetime(loaded["transaction_time"]).argsort()
+    np.testing.assert_array_equal(np.asarray(result["predictions"])[order], expected)
+    np.testing.assert_allclose(np.asarray(result["probabilities"])[order, 1], scores, atol=1e-6)
+
+    df.loc[400:, "transaction_amount"] = 1000
+    df.loc[400:, "label"] = np.where(np.arange(100) % 2, "yes", "no")
+    changed = train()
+    updated = changed["validation"]["operating_point"]
+    assert updated["threshold"] == point["threshold"]
+    assert updated["holdout_alert_rate"] != point["holdout_alert_rate"]
+
+
+def test_random_budget_uses_an_inner_split_but_plain_models_keep_their_labels(tmp_path):
+    from autoxgb.workspace import Workspace
+
+    x = np.arange(500)
+    df = pd.DataFrame(
+        {
+            "transaction_amount": x % 37,
+            "transaction_time": pd.date_range("2024-01-01", periods=len(x), freq="h"),
+            "merchant_category": "online",
+            "flag": (x % 37 > 29).astype(int),
+        }
+    )
+    csv = tmp_path / "events.csv"
+    df.to_csv(csv, index=False)
+    ws = Workspace(tmp_path / "ws")
+    meta = ws.train(csv, "flag", template="finance_fraud_detection", n_trials=1, random_seed=0)
+    point = meta["validation"]["operating_point"]
+    assert point["source"] == "inner training split"
+    assert point["rows"] == 80
+
+    plain = ws.train(csv, "flag", n_trials=1, random_seed=0)
+    assert "operating_point" not in plain["validation"]
+    assert "recall_at_5pct" in plain["metrics"]
+    model_id = plain["model_id"]
+    result = ws.predict(model_id, data_path=csv, max_rows=6)
+    expected = ws.load_trainer(model_id).predict(pd.read_csv(csv).drop(columns="flag"))
+    assert result["predictions"] == expected[:6].tolist()
+    assert result["truncated"] and len(result["probabilities"]) == 6
+
+
+def test_constant_scores_do_not_set_an_alert_everything_cutoff():
+    from autoxgb import AutoXGBTrainer
+
+    X = pd.DataFrame({"x": np.ones(120)})
+    trainer = AutoXGBTrainer(task="classification", n_trials=1)
+    with pytest.warns(UserWarning, match="No distinct out-of-fold scores"):
+        trainer.fit(X, np.arange(len(X)) % 2, alert_budget=0.02)
+    assert "operating_point" not in trainer.validation_info
+    assert "Using 0.5" in trainer.validation_info["alert_budget_warning"]

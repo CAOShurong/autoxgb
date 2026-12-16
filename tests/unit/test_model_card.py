@@ -397,4 +397,6 @@ def test_workspace_omits_score_bands_for_nonbinary_targets(tmp_path, task):
     ws = Workspace(tmp_path / "ws")
     meta = ws.train(data, "y", n_trials=1)
     assert "gains_table" not in meta
+    assert "classification_threshold" not in meta["metrics"]
+    assert "precision_at_1pct" not in meta["metrics"]
     assert "Score bands" not in ws.model_card(meta["model_id"])["markdown"]

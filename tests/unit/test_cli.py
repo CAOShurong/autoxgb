@@ -168,6 +168,12 @@ def test_json_cli_train_validate_and_forecast(tmp_path, monkeypatch):
     assert validate.exit_code == 0, validate.output
     scored = _strict_json(validate.stdout)
     assert "roc_auc" in scored["metrics"]
+    for result in (model, scored):
+        assert result["metrics"]["classification_threshold"] == 0.5
+        assert "recall_at_2pct" in result["metrics"]
+        report = Path(result["report_path"]).read_text()
+        assert "Classification threshold: 0.5" in report
+        assert "Top 2%: precision" in report
     assert Path(scored["report_path"]).is_file()
     assert Path(scored["predictions_path"]).is_file()
 
