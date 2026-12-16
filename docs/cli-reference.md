@@ -48,6 +48,7 @@ a supported subcommand is identified still use Typer’s normal output.
 | `--n-splits` | `5` | Walk-forward folds (only with `--time-column`) |
 | `--gap` | `0` | Rows embargoed between each train window and the test window that follows it |
 | `--metric` | task default | Metric to optimise: `f1_score`, `roc_auc`, `accuracy`, `log_loss` (classification) or `rmse`, `mae`, `r2_score` (regression) |
+| `--monotone` | none | Repeat `FEATURE:+1` or `FEATURE:-1` to constrain numeric features by name |
 | `--random-seed` | `42` | Seed for Optuna, the splits and XGBoost |
 
 Example, on the FRED weekly rates frame that `examples/walk_forward_rates.py --csv-out rates_weekly.csv` writes:
@@ -62,6 +63,19 @@ its mean ± sd, followed by metrics on the out-of-time holdout. See
 [time-series-validation.md](time-series-validation.md).
 
 Set `AUTOXGB_PROGRESS_BAR=0` to turn off Optuna's progress bar, for example in CI logs.
+
+### Monotone constraints
+
+For example, `--monotone dti:+1 --monotone income:-1` makes the regression
+prediction or positive-class probability non-decreasing in `dti` and
+non-increasing in `income`, holding the other model inputs fixed. Flat
+segments are allowed. No directions are imposed by default.
+
+In Python, pass `monotone_constraints={"dti": 1, "income": -1}` to
+`AutoXGBTrainer`, a scikit-learn estimator or `Workspace.train`.
+Use numeric input names, never column positions or generated one-hot names.
+Each name must remain a single numeric feature in every training window.
+A fitted sigmoid that would reverse the directions is rejected.
 
 ### Moving a trained model
 

@@ -179,6 +179,7 @@ class Workspace:
         optuna_jobs: int = 1,
         early_stopping_rounds: int | None = None,
         calibration: str | None = None,
+        monotone_constraints: dict[str, int] | None = None,
     ) -> dict[str, Any]:
         """Train a model and register it in the workspace. Returns the model record."""
         df = self.load_data(data_path)
@@ -221,6 +222,7 @@ class Workspace:
             device=device,
             optuna_jobs=optuna_jobs,
             calibration=calibration,
+            monotone_constraints=monotone_constraints,
             early_stopping_rounds=early_stopping_rounds,
             random_seed=random_seed,
             n_splits=n_splits,
@@ -270,6 +272,8 @@ class Workspace:
             "shap_importance": shap_top,
             "training_seconds": round(duration, 2),
         }
+        if trainer.monotone_constraints:
+            meta["monotone_constraints"] = trainer.monotone_constraints
         if trainer.holdout_gains_ is not None:
             meta["gains_table"] = trainer.holdout_gains_.to_dict(orient="records")
         meta = _jsonable(meta)
@@ -486,6 +490,7 @@ class Workspace:
         shap_imp = [s for s in meta.get("shap_importance") or [] if "feature" in s]
         card.add_feature_info(
             feature_names=meta["input_columns"],
+            monotone_constraints=meta.get("monotone_constraints"),
             feature_importance={s["feature"]: s["mean_abs_shap"] for s in shap_imp},
         )
         steps = [

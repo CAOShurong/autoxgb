@@ -355,3 +355,32 @@ def test_tuning_controls_through_mcp(tmp_path, credit_csv):
             assert "**Pruned trials:** 0" in workspace.model_card(saved["model_id"])["markdown"]
 
     anyio.run(run)
+
+
+def test_monotone_constraints_on_model_card(tmp_path, credit_csv):
+    ws = Workspace(tmp_path / "ws")
+    server = create_server(ws)
+    directions = {"income": -1, "utilization_rate": 1}
+
+    async def run():
+        async with in_memory_client(server) as client:
+            params = {
+                "path": str(credit_csv),
+                "target": "default",
+                "n_trials": 1,
+                "wait_seconds": 120,
+                "monotone_constraints": directions,
+            }
+            invalid = {**params, "monotone_constraints": {"income": True}}
+            assert _err(await client.call_tool("train_model", invalid))
+            job = _payload(await client.call_tool("train_model", params))
+            assert job["status"] == "completed", job.get("error")
+            model_id = job["result"]["model_id"]
+            assert ws.get_model(model_id)["monotone_constraints"] == directions
+            assert ws.load_trainer(model_id).monotone_constraints == directions
+            card = ws.model_card(model_id)["markdown"]
+            features = card.split("## Features", 1)[1].split("\n## ", 1)[0]
+            assert "`income` (non-increasing)" in features
+            assert "`utilization_rate` (non-decreasing)" in features
+
+    anyio.run(run)

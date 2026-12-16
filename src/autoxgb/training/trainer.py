@@ -108,6 +108,7 @@ class AutoXGBTrainer:
         optuna_jobs: int = 1,
         early_stopping_rounds: int | None = None,
         calibration: str | None = None,
+        monotone_constraints: dict[str, int] | None = None,
         **kwargs: Any,
     ) -> None:
         """
@@ -143,6 +144,8 @@ class AutoXGBTrainer:
             calibration: Optional "sigmoid" or "isotonic" on pooled walk-forward
                 predictions for binary targets. Below 1,000 rows isotonic falls back
                 to sigmoid. The final holdout is only used for reporting.
+            monotone_constraints: Numeric feature names mapped to +1 (non-decreasing)
+                or -1 (non-increasing) for regression or binary classification.
             **kwargs: Additional parameters (kept for backwards compatibility)
         """
         self.task = task
@@ -164,6 +167,7 @@ class AutoXGBTrainer:
         self.metric = metric
         self.kwargs = kwargs
         self.calibration = calibration
+        self.monotone_constraints = monotone_constraints
         self.calibrator_: Calibrator | None = None
 
         self.model: Optional[Union[XGBClassifier, XGBRegressor]] = None
@@ -345,7 +349,20 @@ class AutoXGBTrainer:
                     "early_stopping_rounds requires walk-forward folds, a time_column "
                     "and no validation_data"
                 )
-        resources = self._resource_params()
+        fixed_params = self._resource_params()
+        if self.monotone_constraints is not None:
+            if not isinstance(self.monotone_constraints, dict):
+                raise ValueError("monotone_constraints must map feature names to +1 or -1")
+            for name, direction in self.monotone_constraints.items():
+                if not isinstance(name, str) or not name:
+                    raise ValueError("Expected a non-empty feature name in monotone_constraints")
+                if type(direction) is not int or direction not in (-1, 1):
+                    raise ValueError(f"Monotone direction for {name!r} must be +1 or -1")
+        constraints = self.monotone_constraints or {}
+        if constraints:
+            # XGBoost resolves the names against each fit's DataFrame. One-hot widths
+            # can differ between the selector, tuning folds and the final model.
+            fixed_params["monotone_constraints"] = dict(constraints)
         purged = None
         if self.cv == "purged_kfold":
             if not time_aware:
@@ -408,6 +425,8 @@ class AutoXGBTrainer:
         else:
             y_enc = y.astype(float)
 
+        if constraints and n_classes > 2:
+            raise ValueError("Monotone constraints require regression or binary classification")
         if self.calibration is not None and n_classes != 2:
             raise ValueError("calibration requires binary classification")
         if alert_budget is not None and not 0 < alert_budget < 1:
@@ -564,7 +583,9 @@ class AutoXGBTrainer:
 
         # Fit preprocessor on the training window only
         self.preprocessor = AutoEncoder()
-        X_train_encoded = self.preprocessor.fit_transform(X_train, y_train)
+        X_train_encoded = self.preprocessor.fit_transform(
+            X_train, y_train, require_numeric=constraints
+        )
         X_val_encoded = self.preprocessor.transform(X_val)
         self.feature_names = list(X_train_encoded.columns)
 
@@ -572,7 +593,7 @@ class AutoXGBTrainer:
         fold_data = []
         for tr, te in folds:
             enc = AutoEncoder()
-            Xtr = enc.fit_transform(X.iloc[tr], y_enc.iloc[tr])
+            Xtr = enc.fit_transform(X.iloc[tr], y_enc.iloc[tr], require_numeric=constraints)
             Xte = enc.transform(X.iloc[te])
             fold_data.append((Xtr, y_enc.iloc[tr], Xte, y_enc.iloc[te]))
 
@@ -590,6 +611,7 @@ class AutoXGBTrainer:
                         split_by=self.split_by,
                         gap=self.gap,
                         info=info,
+                        require_numeric=constraints,
                     )
                 )
 
@@ -622,7 +644,7 @@ class AutoXGBTrainer:
 
         def objective(trial):
             params = optimizer.get_default_search_space(trial, task)
-            params.update(resources)
+            params.update(fixed_params)
             if fold_data:
                 scores = []
                 by_fold: list[float | None] = [None] * len(fold_data)
@@ -711,7 +733,7 @@ class AutoXGBTrainer:
             self.validation_info["pruned_trials"] = len(
                 optimizer.study.get_trials(deepcopy=False, states=(optuna.trial.TrialState.PRUNED,))
             )
-        fixed: Dict[str, Any] = {"random_state": self.random_seed, "verbosity": 0, **resources}
+        fixed: Dict[str, Any] = {"random_state": self.random_seed, "verbosity": 0, **fixed_params}
         if task == "classification":
             fixed.update({"objective": "binary:logistic", "eval_metric": "logloss"})
         else:
@@ -763,7 +785,7 @@ class AutoXGBTrainer:
         self.calibrator_ = None
         if self.calibration is not None:
             self.calibrator_, self.validation_info["calibration"] = fit_calibrator(
-                self.calibration, calibration_folds
+                self.calibration, calibration_folds, require_monotone=bool(constraints)
             )
             if budget_scores is not None:
                 budget_scores = calibrate(self.calibrator_, budget_scores)
@@ -833,7 +855,9 @@ class AutoXGBTrainer:
         if task == "classification" and (y_tr.nunique() < y_train.nunique() or y_va.nunique() < 2):
             return None
         enc = AutoEncoder()
-        X_tr = enc.fit_transform(X_train.iloc[tr], y_tr)
+        X_tr = enc.fit_transform(
+            X_train.iloc[tr], y_tr, require_numeric=self.monotone_constraints or ()
+        )
         X_va = enc.transform(X_train.iloc[va])
         return X_tr, y_tr, X_va, y_va
 
@@ -934,6 +958,8 @@ class AutoXGBTrainer:
         """
         if self.calibration is not None:
             raise ValueError("calibration requires binary classification")
+        if self.monotone_constraints:
+            raise ValueError("Monotone constraints are not supported by fit_temporal")
         if not TEMPORAL_AVAILABLE:
             raise ImportError(
                 "Temporal forecasting components not available. "
@@ -1114,6 +1140,7 @@ class AutoXGBTrainer:
         save_dict = {
             "model": self.model,
             "calibration": self.calibration,
+            "monotone_constraints": (self.best_params or {}).get("monotone_constraints"),
             "calibrator": self.calibrator_,
             "preprocessor": self.preprocessor,
             "task": self.task,
@@ -1173,6 +1200,7 @@ class AutoXGBTrainer:
             task=save_dict["task"],
             n_trials=save_dict.get("n_trials", 100),
             calibration=save_dict.get("calibration"),
+            monotone_constraints=save_dict.get("monotone_constraints"),
             time_column=save_dict.get("time_column"),
             entity_column=save_dict.get("entity_column"),
             cv=save_dict.get("cv", "walk_forward"),

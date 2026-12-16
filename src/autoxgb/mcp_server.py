@@ -34,6 +34,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 from mcp.types import ToolAnnotations
+from pydantic import StrictInt
 
 try:  # mcp >= 2.0 renamed FastMCP to MCPServer
     from mcp.server.mcpserver import MCPServer as _ServerClass
@@ -216,6 +217,7 @@ def create_server(
         device: Literal["cpu", "cuda"] | None = None,
         optuna_jobs: int = 1,
         early_stopping_rounds: int | None = None,
+        monotone_constraints: dict[str, StrictInt] | None = None,
     ) -> dict[str, Any]:
         """Start training an XGBoost model with Optuna hyperparameter search.
 
@@ -232,6 +234,8 @@ def create_server(
           regression rmse (default) | mae | r2_score.
         - pruning: stop weak trials after at least half the tuning folds.
         - early_stopping_rounds: positive patience within each walk-forward fold.
+        - monotone_constraints: numeric feature names mapped to 1 (non-decreasing)
+          or -1 (non-increasing).
         - n_jobs: threads per XGBoost model. device: cpu or cuda.
         - optuna_jobs: concurrent trials (default 1).
         - template: optional domain template name from list_domain_templates.
@@ -249,6 +253,7 @@ def create_server(
             device=device,
             optuna_jobs=optuna_jobs,
             early_stopping_rounds=early_stopping_rounds,
+            monotone_constraints=monotone_constraints,
             n_splits=n_splits,
             gap=gap,
             test_size=test_size,

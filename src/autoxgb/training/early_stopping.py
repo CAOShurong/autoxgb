@@ -1,5 +1,6 @@
 """Select tree counts strictly inside walk-forward training windows."""
 
+from collections.abc import Collection
 from typing import Any
 
 import numpy as np
@@ -24,6 +25,7 @@ def stopping_split(
     split_by: str,
     gap: int | str,
     info: dict[str, Any],
+    require_numeric: Collection[str] = (),
 ) -> tuple | None:
     """Encode an inner split once per fold, before any trials run."""
     offsets = period_offsets(times.to_numpy()) if split_by == "period" else None
@@ -59,7 +61,7 @@ def stopping_split(
         info["early_stopping_fallback"] = "missing class in inner split"
         return None
     encoder = AutoEncoder()
-    X_train = encoder.fit_transform(X.iloc[train], y_train)
+    X_train = encoder.fit_transform(X.iloc[train], y_train, require_numeric=require_numeric)
     return X_train, y_train, encoder.transform(X.iloc[valid]), y_valid
 
 

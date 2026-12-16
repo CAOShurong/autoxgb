@@ -17,7 +17,7 @@ def _log_odds(scores: np.ndarray) -> np.ndarray:
 
 
 def fit_calibrator(
-    method: str, folds: list[tuple[np.ndarray, np.ndarray]]
+    method: str, folds: list[tuple[np.ndarray, np.ndarray]], *, require_monotone: bool = False
 ) -> tuple[Calibrator, dict[str, Any]]:
     """Each pair contains scores and labels from one unseen validation window."""
     if not folds:
@@ -35,7 +35,10 @@ def fit_calibrator(
             f"Isotonic calibration requires at least {_MIN_ISOTONIC_ROWS:,} pooled rows "
             "to reduce overfitting. Used sigmoid instead."
         )
-    return LogisticRegression().fit(_log_odds(scores), labels), info
+    sigmoid = LogisticRegression().fit(_log_odds(scores), labels)
+    if require_monotone and sigmoid.coef_[0, 0] < 0:
+        raise ValueError("Fitted sigmoid would reverse the requested monotone constraints")
+    return sigmoid, info
 
 
 def calibrate(calibrator: Calibrator, scores: np.ndarray) -> np.ndarray:
