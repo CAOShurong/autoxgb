@@ -1,0 +1,17 @@
+{
+  "name": "autoxgb",
+  "description": "The AutoXGBoost plugin for Claude Code, served from the autoxgb repository itself.",
+  "owner": {
+    "name": "Esploro Group",
+    "url": "https://github.com/esploro-group"
+  },
+  "plugins": [
+    {
+      "name": "autoxgb",
+      "source": "./",
+      "description": "Train governed XGBoost models with walk-forward validation and leakage checks, review them, and write model cards, through the AutoXGBoost MCP servers.",
+      "category": "data-science",
+      "tags": ["machine-learning", "credit-risk", "mcp"]
+    }
+  ]
+}

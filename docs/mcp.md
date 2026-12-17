@@ -88,6 +88,9 @@ uv run --directory /path/to/autoxgb autoxgb mcp
 
 ### Claude Code
 
+The [plugin](agent-harnesses.md#claude-code) starts this server and the governed one, and
+adds skills. To add only this server:
+
 ```bash
 claude mcp add autoxgb -- uvx --from git+https://github.com/esploro-group/autoxgb autoxgb mcp
 # optional: keep models in a project folder

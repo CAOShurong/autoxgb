@@ -63,6 +63,8 @@ same version as `src/autoxgb/__init__.py`.
 - `src/autoxgb/explainability/`: SHAP.
 - `src/autoxgb/workspace.py`: file-based model store (`models/<id>/model.pkl`, `meta.json`) used by the MCP server.
 - `src/autoxgb/mcp_server.py`: the 10 MCP tools, resources, prompt and job manager.
+- `src/autoxgb/governance/`: governed experiments (ledger, sealed out-of-time holdout, leakage
+  checks) and their MCP server, `python -m autoxgb.governance.mcp`. See `docs/ai-native.md`.
 - `src/autoxgb/api/server.py`: Studio REST API (FastAPI + SQLite).
 - `src/autoxgb/cli/main.py`: Typer CLI (`train`, `explain`, `forecast`, `serve`, `mcp`, ...).
 - `src/autoxgb/sklearn.py`, `src/autoxgb/integrations/`: scikit-learn estimators, MLflow, ONNX.

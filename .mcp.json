@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "autoxgb": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "bin=\"${AUTOXGB_BIN:-autoxgb}\"; if ! command -v \"$bin\" >/dev/null 2>&1; then echo \"autoxgb plugin: the autoxgb command was not found on PATH. Install it with: uv tool install git+https://github.com/esploro-group/autoxgb (Python 3.12+), or set AUTOXGB_BIN to its full path, then restart your agent. Setup guide: https://github.com/esploro-group/autoxgb/blob/main/docs/agent-harnesses.md\" >&2; exit 127; fi; cd \"${CLAUDE_PROJECT_DIR:-$PWD}\" && exec \"$bin\" mcp"
+      ]
+    },
+    "autoxgb-governed": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "bin=\"${AUTOXGB_BIN:-autoxgb}\"; py=\"${AUTOXGB_PYTHON:-}\"; if [ -z \"$py\" ]; then if ! command -v \"$bin\" >/dev/null 2>&1; then echo \"autoxgb plugin: the autoxgb command was not found on PATH. Install it with: uv tool install git+https://github.com/esploro-group/autoxgb (Python 3.12+), or set AUTOXGB_BIN to its full path, then restart your agent. Setup guide: https://github.com/esploro-group/autoxgb/blob/main/docs/agent-harnesses.md\" >&2; exit 127; fi; real=$(readlink -f \"$(command -v \"$bin\")\" 2>/dev/null || command -v \"$bin\"); py=\"$(dirname \"$real\")/python\"; fi; if ! \"$py\" -c \"import importlib.util as u, sys; sys.exit(u.find_spec('autoxgb') is None)\" >/dev/null 2>&1; then echo \"autoxgb plugin: could not find the autoxgb package for $py. Install autoxgb with: uv tool install git+https://github.com/esploro-group/autoxgb, or set AUTOXGB_PYTHON to the Python of the environment autoxgb is installed in, then restart your agent. Setup guide: https://github.com/esploro-group/autoxgb/blob/main/docs/agent-harnesses.md\" >&2; exit 127; fi; cd \"${CLAUDE_PROJECT_DIR:-$PWD}\" && exec \"$py\" -m autoxgb.governance.mcp"
+      ]
+    }
+  }
+}

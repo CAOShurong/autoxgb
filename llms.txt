@@ -1,0 +1,42 @@
+# AutoXGBoost
+
+> AutoML for financial tabular data (credit, fraud, rates) built around XGBoost. Walk-forward validation with an out-of-time holdout, SHAP explanations, model cards, a model inventory export, an MCP server, and governed experiments for AI agents: every fit is counted, leakage is caught before the fit, and the out-of-time holdout stays sealed until it is unsealed once. MIT licence. Python 3.12+.
+
+Important notes for agents:
+
+- The PyPI distribution is `autoxgboost` (not yet published); the import package and the command are `autoxgb`. Do not install the unrelated PyPI project `autoxgb`.
+- For time-ordered data always pass a time column. Without one, validation is a random split that leaks the future.
+- To build a model for someone else to rely on, use `autoxgb.governance.GovernedExperiment` (Python) or the governed MCP server (`python -m autoxgb.governance.mcp`). Compare candidates on development metrics, unseal the holdout once for the final candidate, and quote the fit and trial counts from `experiment_report` with any metric.
+- Refusals are `{"ok": false, "error": {"code", "message", "details", "next_actions"}}`. Act on `error.code` and `error.next_actions`, for example `LEAKAGE_DETECTED` lists `columns_to_drop`.
+- Metrics are estimates on held-out data. Do not present outputs as credit decisions or investment advice.
+
+## Agents
+
+- [AI-native modelling](https://github.com/esploro-group/autoxgb/blob/main/docs/ai-native.md): the governed loop, Python and MCP usage, error codes, leakage checks and their limits, roadmap
+- [Coding agents](https://github.com/esploro-group/autoxgb/blob/main/docs/agent-harnesses.md): the Claude Code and Codex plugin, its skills, and setup for Cursor and Gemini CLI
+- [MCP server](https://github.com/esploro-group/autoxgb/blob/main/docs/mcp.md): `autoxgb mcp` tools, client configuration, workspace and safety settings
+- [CLI JSON output](https://github.com/esploro-group/autoxgb/blob/main/docs/cli-reference.md#machine-readable-results): `--json` on `train`, `validate`, `forecast`, `compare` and `inventory`
+- [AGENTS.md](https://github.com/esploro-group/autoxgb/blob/main/AGENTS.md): commands, layout and conventions for coding agents working on this repository
+
+## Docs
+
+- [README](https://github.com/esploro-group/autoxgb/blob/main/README.md): overview, installation, quickstart
+- [Quickstart](https://github.com/esploro-group/autoxgb/blob/main/docs/quickstart.md)
+- [Walk-forward validation](https://github.com/esploro-group/autoxgb/blob/main/docs/time-series-validation.md): expanding windows, gap and embargo, the out-of-time holdout, limitations
+- [Model review and reproducibility](https://github.com/esploro-group/autoxgb/blob/main/docs/model-risk.md): model cards, manifests, inventory export, champion and challenger comparison
+- [CLI reference](https://github.com/esploro-group/autoxgb/blob/main/docs/cli-reference.md)
+- [Data handling](https://github.com/esploro-group/autoxgb/blob/main/docs/data-handling.md)
+- [Architecture](https://github.com/esploro-group/autoxgb/blob/main/docs/architecture.md)
+
+## Reference
+
+- [Inventory schema](https://github.com/esploro-group/autoxgb/blob/main/docs/schemas/inventory.schema.json): JSON Schema of the model inventory record
+- [Governance package](https://github.com/esploro-group/autoxgb/tree/main/src/autoxgb/governance): ledger, sealed holdout, leakage checks, governed MCP server
+- [Workspace](https://github.com/esploro-group/autoxgb/blob/main/src/autoxgb/workspace.py): the file-based model store behind the MCP servers
+
+## Optional
+
+- [Examples](https://github.com/esploro-group/autoxgb/blob/main/examples/README.md): runnable scripts, MCP agent examples and a notebook
+- [Integrations](https://github.com/esploro-group/autoxgb/blob/main/docs/integrations.md): scikit-learn, MLflow, ONNX, LangChain
+- [Roadmap](https://github.com/esploro-group/autoxgb/blob/main/docs/roadmap.md)
+- [Changelog](https://github.com/esploro-group/autoxgb/blob/main/CHANGELOG.md)

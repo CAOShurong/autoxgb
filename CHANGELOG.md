@@ -20,6 +20,29 @@ package and the command stay `autoxgb`.
 
 ### Added
 
+- Claude Code and Codex plugin: `.claude-plugin/` manifests, `.mcp.json` that starts both
+  MCP servers, skills for governed training, model review and model cards, the
+  `/autoxgb:train` and `/autoxgb:doctor` commands, and a setup guide in
+  [docs/agent-harnesses.md](docs/agent-harnesses.md).
+- Pre-fit `missingness_proxy` leakage check in `autoxgb.governance.check_leakage`
+  to flag columns whose missingness indicator separates a binary target above
+  `proxy_warning` / `proxy_error` (#132).
+- Governed experiments for agent-driven modelling (`autoxgb.governance`): an
+  append-only JSON-lines ledger that counts every fit, trial and leakage check
+  with a data fingerprint, feature list and metrics; a sealed out-of-time holdout
+  that refuses evaluation until a single recorded unseal; pre-fit leakage checks
+  (label copies and proxies, post-dated columns, identifiers, row counters)
+  returned as structured findings; and model cards and inventory records with a
+  governance section. A separate MCP server, `python -m autoxgb.governance.mcp`,
+  exposes them as tools. See `docs/ai-native.md`.
+- Export a workspace model inventory with `autoxgb inventory MODEL_ID --json`,
+  `Workspace.inventory` or the `inventory` MCP tool. Workspace monitoring and
+  comparisons now save aggregate evidence for the inventory (#122). The export
+  filters credential-like names and non-numeric metrics, and uses null for
+  invalid metadata, time windows, calibration values, monitoring reports and
+  comparison fields. It also filters camelCase credential names and provider
+  keys, checks calibration ranges and interval ordering, and omits monitoring
+  evidence with more than 100 score PSI values.
 - Studio and MCP training jobs run in local subprocesses. Check earlier results
   after a restart, cancel a job between trials and identify interrupted runs.
   See the [Studio guide](docs/studio-guide.md) and [MCP tools](docs/mcp.md).
@@ -120,6 +143,10 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- `missingness_proxy` and `target_proxy` leakage findings now use
+  severity-appropriate wording: warnings say the column "strongly separates
+  the target" instead of "separates the target almost perfectly", which is
+  kept for errors (#139).
 - **`fit_temporal(use_walk_forward=True)` now runs the walk-forward folds** (#50).
   It built a `WalkForwardValidator` and never ran it, so forecasts carried no
   out-of-sample metrics. Each fold now refits a fresh forecaster on past rows
