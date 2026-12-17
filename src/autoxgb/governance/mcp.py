@@ -20,10 +20,10 @@ import argparse
 import os
 from collections.abc import Callable
 from functools import wraps
-from typing import Any
+from typing import Any, Literal
 
 from mcp.types import ToolAnnotations
-from pydantic import StrictInt
+from pydantic import BaseModel, Field, StrictInt
 
 from autoxgb import __version__
 from autoxgb.governance.errors import GovernanceError
@@ -55,11 +55,25 @@ READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldH
 WRITES = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
 
 
-def _structured(func: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
+class _ExperimentSummary(BaseModel, extra="allow"):
+    """Keep all declaration fields alongside the current ledger status."""
+
+    experiment_id: str
+    holdout_state: Literal["sealed", "unsealed"] | None
+    fits: int
+    fit_attempts: int
+
+
+class _ExperimentList(BaseModel, extra="allow"):
+    ok: bool
+    experiments: list[_ExperimentSummary] = Field(default_factory=list)
+
+
+def _structured[T](func: Callable[..., T]) -> Callable[..., T | dict[str, Any]]:
     """Return refusals as ``{"ok": false, "error": {...}}`` instead of tool errors."""
 
     @wraps(func)
-    def wrapped(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    def wrapped(*args: Any, **kwargs: Any) -> T | dict[str, Any]:
         try:
             return func(*args, **kwargs)
         except GovernanceError as exc:
@@ -109,9 +123,10 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
 
     @mcp.tool(annotations=READ_ONLY)
     @_structured
-    def list_governed_experiments() -> dict[str, Any]:
-        """List experiments in the workspace, newest first."""
-        return {"ok": True, "experiments": list_experiments(ws)}
+    def list_governed_experiments() -> _ExperimentList:
+        """List experiments newest first with completed fits, attempts and holdout state
+        (sealed, unsealed or null if no out-of-time window was declared)."""
+        return _ExperimentList(ok=True, experiments=list_experiments(ws, include_status=True))
 
     @mcp.tool(annotations=WRITES)
     @_structured

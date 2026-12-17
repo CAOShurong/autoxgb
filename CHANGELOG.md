@@ -19,6 +19,8 @@ package and the command stay `autoxgb`.
   experiments as interrupted. Stop the old server before upgrading.
 
 ### Added
+- The governed MCP tool `list_governed_experiments` now shows each experiment's
+  holdout state, completed fits and fit attempts in its results and output schema.
 
 - Governed binary fits can reserve columns for group metrics. The selected model's
   card reports them only after the out-of-time holdout is unsealed (#146).
