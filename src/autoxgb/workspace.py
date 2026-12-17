@@ -555,6 +555,20 @@ class Workspace:
         limitations: list[str] | None = None,
     ) -> dict[str, Any]:
         """Generate (and save) a Markdown model card from the stored training record."""
+        text = self._render_model_card(model_id, intended_use, limitations)
+        path = self._model_dir(model_id) / "model_card.md"
+        path.write_text(text)
+        return {"model_id": model_id, "path": str(path), "markdown": text}
+
+    def _render_model_card(
+        self,
+        model_id: str,
+        intended_use: list[str] | None,
+        limitations: list[str] | None,
+        *,
+        development_note: str | None = None,
+    ) -> str:
+        """Render without overwriting the standalone card when an experiment calls us."""
         from autoxgb.reporting.model_card import ModelCardGenerator
 
         meta = self.get_model(model_id)
@@ -634,15 +648,23 @@ class Workspace:
         groups = self._model_dir(model_id) / "model_card.groups.md"
         if groups.exists():
             card.add_bias_metrics({"summary": groups.read_text(encoding="utf-8")})
-        text = card.generate()
-        if shap_imp:
-            text = text.replace(
-                "### Top 10 Most Important Features",
-                "### Top 10 Most Important Features (mean |SHAP| on held-out data)",
-            )
-        path = self._model_dir(model_id) / "model_card.md"
-        path.write_text(text)
-        return {"model_id": model_id, "path": str(path), "markdown": text}
+
+        def render() -> str:
+            text = card.generate()
+            if shap_imp:
+                text = text.replace(
+                    "### Top 10 Most Important Features",
+                    "### Top 10 Most Important Features (mean |SHAP| on held-out data)",
+                )
+            return text
+
+        if development_note:
+            # A governed run also produces a standalone card in the model directory.
+            path = self._model_dir(model_id) / "model_card.md"
+            if not path.exists():
+                path.write_text(render())
+            card.development_note = development_note
+        return render()
 
 
 def _get_template(name: str):

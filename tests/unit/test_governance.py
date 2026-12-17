@@ -395,6 +395,64 @@ def test_governed_flow(tmp_path: Path, credit_csv: Path, monkeypatch):
     assert gov["holdout"]["unsealed_for"] == fit["model_id"]
 
 
+def test_governed_card_distinguishes_development_from_holdout(tmp_path: Path, credit_csv: Path):
+    ws = Workspace(tmp_path / "ws")
+    exp = GovernedExperiment.start(
+        credit_csv,
+        "default",
+        time_column="application_date",
+        holdout_start="2019-12-01",
+        workspace=ws,
+    )
+    model = exp.fit(n_trials=1, n_splits=2, drop_columns=LEAKS)["model_id"]
+
+    def performance(model_id: str) -> str:
+        card = exp.model_card(model_id, limitations=["Check the out-of-time holdout."])
+        text = card["markdown"]
+        assert Path(card["path"]).read_text(encoding="utf-8") == text
+        training, rest = text.split("## Performance Metrics\n")
+        assert "a development validation slice of the most recent" in training
+        assert "**Development slice:**" in training
+        assert "**Development validation size:** 20.0%" in training
+        assert "## Probability calibration (development slice)" in rest
+        assert "## Score bands (development slice)" in rest
+        assert "an out-of-time holdout" not in training
+        assert "Check the out-of-time holdout." in rest
+        metrics = rest.split("\n## ", 1)[0]
+        assert "### Development validation slice\n" in metrics
+        assert "### Out-of-time holdout" not in metrics
+        assert "### Walk-forward" in metrics
+        return metrics
+
+    assert "out-of-time holdout is sealed" in performance(model)
+    standalone = ws.models_dir / model / "model_card.md"
+    original = standalone.read_text()
+    assert "### Out-of-time holdout" in original
+    assert "## Probability calibration (holdout)" in original
+    assert "## Score bands (holdout)" in original
+    assert "## Governance" not in original
+
+    other = exp.fit(n_trials=1, n_splits=2, drop_columns=LEAKS)["model_id"]
+    exp.unseal(model, "Selected on development metrics")
+    assert "[Governance](#governance)" in performance(model)
+    assert "another model" in performance(other)
+    assert exp.report()["counts"]["holdout_evaluations"] == 1
+    assert standalone.read_text() == original
+    assert (
+        ws.model_card(model, limitations=["Check the out-of-time holdout."])["markdown"] == original
+    )
+
+
+def test_governed_card_without_a_holdout(tmp_path: Path, credit_csv: Path):
+    exp = GovernedExperiment.start(credit_csv, "default", workspace=Workspace(tmp_path / "ws"))
+    fit = exp.fit(n_trials=1, drop_columns=[*LEAKS, "application_date"])
+    text = exp.model_card(fit["model_id"])["markdown"]
+    metrics = text.split("## Performance Metrics\n")[1].split("\n## ", 1)[0]
+    assert "### Development validation slice" in metrics
+    assert "No out-of-time holdout was declared" in metrics
+    assert "sealed" not in metrics
+
+
 def test_fit_refuses_changed_data_and_reserved_arguments(tmp_path: Path, credit_csv: Path):
     ws = Workspace(tmp_path / "ws")
     exp = GovernedExperiment.start(
