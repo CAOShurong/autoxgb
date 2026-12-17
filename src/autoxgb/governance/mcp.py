@@ -137,7 +137,8 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
         """Fit a model on development rows only (never the sealed holdout). Runs the leakage
         check first; blocking findings return error LEAKAGE_DETECTED unless the column is in
         drop_columns, or in acknowledged as {column: reason} after you have checked it. Every
-        fit and trial is recorded. Returns development metrics and ledger counts."""
+        fit and trial is recorded. Returns development metrics and ledger counts, or
+        FIT_FAILED with the reason and fit number if training fails."""
         kwargs: dict[str, Any] = {"n_splits": n_splits, "gap": gap}
         for key, value in {
             "metric": metric,
@@ -148,7 +149,11 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
             if value is not None:
                 kwargs[key] = value
         return experiment(experiment_id).fit(
-            n_trials=n_trials, drop_columns=drop_columns, acknowledged=acknowledged, **kwargs
+            n_trials=n_trials,
+            drop_columns=drop_columns,
+            acknowledged=acknowledged,
+            _structured_failures=True,
+            **kwargs,
         )
 
     @mcp.tool(annotations=READ_ONLY)

@@ -11,6 +11,7 @@ import pytest
 
 pytest.importorskip("mcp")
 
+from autoxgb.governance import GovernedExperiment  # noqa: E402
 from autoxgb.governance.mcp import MCP_V2, create_governed_server  # noqa: E402
 from autoxgb.workspace import Workspace  # noqa: E402
 from tests.unit.test_governance import LEAKS, credit_frame  # noqa: E402
@@ -108,5 +109,48 @@ def test_governed_tools_end_to_end(tmp_path: Path, monkeypatch):
 
             unknown = await call("experiment_report", experiment_id="nope")
             assert unknown["error"]["code"] == "UNKNOWN_EXPERIMENT"
+
+    anyio.run(run)
+
+
+def test_failed_fit_returns_the_recorded_error(tmp_path: Path):
+    data = tmp_path / "credit.csv"
+    credit_frame().to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+    exp = GovernedExperiment.start(
+        str(data),
+        "default",
+        time_column="application_date",
+        holdout_start="2019-12-01",
+        workspace=ws,
+    )
+    params = dict(n_trials=1, n_splits=2, drop_columns=LEAKS, monotone_constraints={"region": 1})
+
+    # Python callers still see the original training exception.
+    with pytest.raises(ValueError, match="Constrained feature 'region'") as exc:
+        exp.fit(**params)
+    assert type(exc.value) is ValueError
+
+    async def run() -> None:
+        async with client_for(create_governed_server(ws)) as client:
+            args = {"experiment_id": exp.experiment_id}
+            # A leakage refusal counts as an attempt but does not take a fit number.
+            blocked = _payload(await client.call_tool("fit", args))
+            assert blocked["error"]["code"] == "LEAKAGE_DETECTED"
+
+            result = _payload(await client.call_tool("fit", {**args, **params}))
+            assert result["ok"] is False
+            error = result["error"]
+            assert error["code"] == "FIT_FAILED"
+            first, second = exp.ledger.entries("fit_failed")
+            assert first["fit"] == 1
+            assert error["details"]["fit"] == second["fit"] == 2
+            assert error["message"] == second["error"] == f"ValueError: {exc.value}"
+            assert any("counted" in action for action in error["next_actions"])
+
+            report = _payload(await client.call_tool("experiment_report", args))
+            assert report["counts"]["fit_attempts"] == 3
+            assert report["counts"]["fits"] == 0
+            assert report["holdout"]["state"] == "sealed"
 
     anyio.run(run)

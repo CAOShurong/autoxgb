@@ -305,7 +305,8 @@ fit {..., "monotone_constraints": {"income": -1, "debt_to_income_ratio": 1, ...,
 ```
 
 The second fit failed: the ledger's `fit_failed` entry says `delinquencies` is encoded as a
-categorical column, so it cannot carry a constraint, but the tool returned no detail
+categorical column, so it cannot carry a constraint. The server used in this session returned
+no detail. The governed `fit` tool now reports the reason in `FIT_FAILED`
 ([#143](https://github.com/esploro-group/autoxgb/issues/143)). The agent read `experiment_report` (1 fit, 2
 attempts, 3 trials), kept to the budget, and unsealed the holdout for fit 1:
 
@@ -354,7 +355,7 @@ called `list_governed_experiments` on `autoxgb-governed`. It returned `{"ok": tr
 | Only `autoxgb-governed` fails | Its Python could not import `autoxgb`. Set `AUTOXGB_PYTHON` to the Python of the environment `autoxgb` is installed in (`$(uv tool dir)/autoxgboost/bin/python`, or `.venv/bin/python` in a clone). |
 | A dataset path is refused or not found | Relative paths resolve against the project directory (plugin) or the directory the harness starts the server in. `AUTOXGB_ALLOWED_DIRS`, if set, must include the folder. Use absolute paths if unsure. |
 | `fit` times out | It runs synchronously. Lower `n_trials`, or raise the harness's tool timeout (`tool_timeout_sec` in Codex, `timeout` in Gemini CLI). |
-| `fit` returns only "Error executing tool fit" | Call `experiment_report`; the attempt is counted. The reason is in the last `fit_failed` line of `ledger.jsonl` in the experiment folder ([#143](https://github.com/esploro-group/autoxgb/issues/143)). |
+| `FIT_FAILED` | Read `error.message` for the cause and `error.details.fit` for the fit number. The attempt was counted. Check the remaining budget with `experiment_report` before retrying. |
 | `HOLDOUT_REQUIRED`, `LEAKAGE_DETECTED`, `HOLDOUT_ALREADY_UNSEALED` | These are refusals on purpose. See [error codes](ai-native.md#error-codes). |
 | A model or experiment is missing | Both servers must use the same `AUTOXGB_HOME`. In Codex, set it in `config.toml`. |
 
@@ -368,7 +369,6 @@ what an agent can do from these harnesses:
 - [#129](https://github.com/esploro-group/autoxgb/issues/129): enforce the seal when governed models are scored through `autoxgb mcp`
 - [#131](https://github.com/esploro-group/autoxgb/issues/131): an evaluation harness for agents using the governed tools
 - [#140](https://github.com/esploro-group/autoxgb/issues/140): holdout state and fit counts in `list_governed_experiments`
-- [#143](https://github.com/esploro-group/autoxgb/issues/143): a structured `FIT_FAILED` error from the governed `fit`
 - [#144](https://github.com/esploro-group/autoxgb/issues/144): the date range of time columns in `profile_dataset`, for choosing the holdout
 - [#145](https://github.com/esploro-group/autoxgb/issues/145) and [#147](https://github.com/esploro-group/autoxgb/issues/147): clearer holdout and feature-count labels on governed model cards
 - [#146](https://github.com/esploro-group/autoxgb/issues/146): group metrics for governed models

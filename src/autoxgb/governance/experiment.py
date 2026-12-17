@@ -247,6 +247,7 @@ class GovernedExperiment:
         n_trials: int = 10,
         drop_columns: list[str] | None = None,
         acknowledged: dict[str, str] | None = None,
+        _structured_failures: bool = False,
         **train_kwargs: Any,
     ) -> dict[str, Any]:
         """Fit on development rows only, after a leakage check, and record everything.
@@ -306,13 +307,24 @@ class GovernedExperiment:
                 **train_kwargs,
             )
         except Exception as exc:
-            self.ledger.append(
+            failure = self.ledger.append(
                 "fit_failed",
                 fit=fit_no,
                 params=params,
                 data=fingerprint,
                 error=f"{type(exc).__name__}: {exc}",
             )
+            # MCP needs the exact failure we just counted. Python callers keep the
+            # original exception.
+            if _structured_failures:
+                raise GovernanceError(
+                    failure["error"],
+                    code="FIT_FAILED",
+                    details={"fit": failure["fit"]},
+                    next_actions=[
+                        "This attempt was counted. Check experiment_report before retrying."
+                    ],
+                ) from exc
             raise
         wf = meta.get("walk_forward") or {}
         entry = self.ledger.append(

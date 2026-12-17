@@ -143,6 +143,8 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- The governed `fit` tool returns `FIT_FAILED` with the training error and fit number
+  when a counted attempt fails (#143).
 - FastWorker's `train_model_task` uses `horizon` and `frequency` for forecasting
   and rejects these options for other tasks (#24).
 - Studio and MCP remove lock files for finished training jobs and clean up
