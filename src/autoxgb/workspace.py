@@ -581,7 +581,6 @@ class Workspace:
         )
         card.add_training_details(
             n_samples=meta["n_rows"],
-            n_features=meta["n_features"],
             training_duration=meta.get("training_seconds"),
             validation_strategy=val.get("description", val.get("strategy", "holdout")),
             validation_info=val,
@@ -605,6 +604,8 @@ class Workspace:
         shap_imp = [s for s in meta.get("shap_importance") or [] if "feature" in s]
         card.add_feature_info(
             feature_names=meta["input_columns"],
+            time_column=meta.get("time_column"),
+            encoded_feature_count=meta["n_features"],
             monotone_constraints=meta.get("monotone_constraints"),
             feature_importance={s["feature"]: s["mean_abs_shap"] for s in shap_imp},
         )

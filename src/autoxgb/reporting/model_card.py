@@ -141,6 +141,8 @@ class ModelCardGenerator:
         numerical_features: Optional[List[str]] = None,
         *,
         encoded: bool = False,
+        time_column: str | None = None,
+        encoded_feature_count: int | None = None,
         monotone_constraints: dict[str, int] | None = None,
     ) -> "ModelCardGenerator":
         """Add feature information.
@@ -151,6 +153,8 @@ class ModelCardGenerator:
             categorical_features: Categorical input columns, if known
             numerical_features: Numerical input columns, if known
             encoded: Whether feature_names describes the features after encoding
+            time_column: Input column used for time ordering, excluded from predictors
+            encoded_feature_count: Fitted feature count when feature_names lists raw inputs
             monotone_constraints: Directions keyed by numeric input feature.
 
         Returns:
@@ -163,6 +167,8 @@ class ModelCardGenerator:
             "numerical_features": numerical_features,
             "n_features": len(feature_names) if feature_names is not None else None,
             "encoded": encoded,
+            "time_column": time_column,
+            "encoded_feature_count": encoded_feature_count,
             "monotone_constraints": monotone_constraints,
         }
         return self
@@ -564,7 +570,18 @@ class ModelCardGenerator:
             sections.append(f"- **Categorical Features:** {len(categorical)}")
         elif numerical is not None:
             sections.append(f"- **Numerical Features:** {len(numerical)}")
-        if info["n_features"] is not None:
+        if info["encoded_feature_count"] is not None:
+            if info["n_features"] is not None:
+                if categorical is None or numerical is None:
+                    sections.append(f"- **Input columns:** {info['n_features']}")
+                time_column = info["time_column"]
+                if time_column is not None and time_column in info["feature_names"]:
+                    sections.append(f"- **Time column:** `{time_column}`")
+                    sections.append(
+                        f"- **Input features excluding time:** {info['n_features'] - 1}"
+                    )
+            sections.append(f"- **Features after encoding:** {info['encoded_feature_count']}")
+        elif info["n_features"] is not None:
             label = "Features after encoding" if info["encoded"] else "Total Features"
             sections.append(f"- **{label}:** {info['n_features']}")
 

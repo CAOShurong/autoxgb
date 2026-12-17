@@ -350,6 +350,36 @@ def test_selection_and_fallback_caveats_follow_the_recorded_run():
     assert "tree cap" not in text
 
 
+@pytest.mark.parametrize("time_column", ["day", None])
+def test_workspace_card_distinguishes_inputs_from_encoded_features(tmp_path, time_column):
+    x = np.arange(120)
+    frame = pd.DataFrame(
+        {
+            "income": 1000 + x,
+            "region": np.array(["east", "north", "south", "west"])[x % 4],
+            "label": x % 2,
+        }
+    )
+    if time_column:
+        frame[time_column] = pd.date_range("2020-01-01", periods=len(x))
+    data = tmp_path / "credit.csv"
+    frame.to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+    meta = ws.train(data, "label", time_column=time_column, n_trials=1, n_splits=2)
+    card = ws.model_card(meta["model_id"])["markdown"]
+    encoded = len(ws.load_trainer(meta["model_id"]).feature_names)
+    assert encoded > len(meta["input_columns"])
+    assert f"**Input columns:** {len(frame.columns) - 1}" in card
+    assert f"**Features after encoding:** {encoded}" in card
+    assert "Number of Features" not in card and "Total Features" not in card
+    if time_column:
+        assert "**Time column:** `day`" in card
+        assert "**Input features excluding time:** 2" in card
+    else:
+        assert "**Time column:**" not in card
+        assert "Input features excluding time" not in card
+
+
 def test_workspace_score_bands_use_the_final_holdout(tmp_path):
     # Only the last 20 rows belong to the holdout, with 4 positive labels.
     x = np.arange(100)

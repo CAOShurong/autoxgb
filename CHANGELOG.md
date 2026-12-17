@@ -147,6 +147,8 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- Workspace and governed model cards distinguish input columns, the time column
+  used for ordering and the number of features after encoding (#147).
 - Governed model cards label development validation separately and show the
   experiment's holdout status in Performance Metrics (#145).
 - The governed `fit` tool returns `FIT_FAILED` with the training error and fit number
