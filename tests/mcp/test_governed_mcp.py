@@ -154,3 +154,55 @@ def test_failed_fit_returns_the_recorded_error(tmp_path: Path):
             assert report["holdout"]["state"] == "sealed"
 
     anyio.run(run)
+
+
+def test_governed_fit_reports_groups_only_after_unseal(tmp_path: Path):
+    frame = credit_frame()
+    frame.loc[334:, "region"] = ["oot_only"] * 60 + ["small_group"] * 6
+    data = tmp_path / "credit.csv"
+    frame.to_csv(data, index=False)
+    ws = Workspace(tmp_path / "ws")
+
+    async def run() -> None:
+        async with client_for(create_governed_server(ws)) as client:
+
+            async def call(name: str, **args) -> dict:
+                return _payload(await client.call_tool(name, args))
+
+            exp = await call(
+                "start_experiment",
+                path=str(data),
+                target="default",
+                time_column="application_date",
+                holdout_start="2019-12-01",
+            )
+            eid = exp["experiment_id"]
+            check = await call(
+                "check_leakage", experiment_id=eid, evaluation_only_columns=["region"]
+            )
+            fit = await call(
+                "fit",
+                experiment_id=eid,
+                n_trials=1,
+                n_splits=2,
+                drop_columns=check["columns_to_drop"],
+                evaluation_only_columns=["region"],
+                min_group_size=7,
+            )
+            assert fit["ok"] and "region" not in fit["features"]
+            (entry,) = GovernedExperiment(eid, ws).ledger.entries("fit")
+            assert entry["params"]["evaluation_only_columns"] == ["region"]
+            assert entry["params"]["min_group_size"] == 7
+            model = dict(experiment_id=eid, model_id=fit["model_id"])
+            before = await call("model_card", **model)
+            assert before["inventory"]["governance"]["evaluation_only_columns"] == ["region"]
+            assert "oot_only" not in json.dumps(before)
+            assert "Holdout group metrics" not in before["markdown"]
+            await call("unseal_holdout", **model, reason="Selected on development rows")
+            card = await call("model_card", **model)
+            assert "| oot_only | 60 |" in card["markdown"]
+            assert "small_group" not in json.dumps(card)
+            again = await call("unseal_holdout", **model, reason="Again")
+            assert again["error"]["code"] == "HOLDOUT_ALREADY_UNSEALED"
+
+    anyio.run(run)

@@ -54,12 +54,13 @@ You need the `autoxgb` and `autoxgb-governed` MCP servers. If the tools are miss
 
 - Protected attributes (sex, age band, region used as a proxy, ...) should not be features.
   Compare `get_model(model_id)` input columns, and the top SHAP features, with the user's list.
-- Group metrics exist only when the model was trained with `evaluation_only_columns`
-  (`train_model` on the `autoxgb` server): the model card then has a Bias Analysis section with
-  holdout metrics per group of at least `min_group_size` rows. Read it from
-  `autoxgb://models/{model_id}/card`.
-- The governed `fit` tool does not take `evaluation_only_columns` yet, so a governed model has
-  no group metrics (issue #146). Report fairness as "not assessed", not as "fair".
+- For a governed model, check `inventory.governance.evaluation_only_columns` and the
+  holdout state. Only the model chosen for unsealing can have a Bias Analysis section in
+  its governed `model_card`. Its group metrics use the out-of-time rows. Do not unseal
+  the holdout just to fill in a review.
+- For `train_model` on the main server, read the internal holdout table from
+  `autoxgb://models/{model_id}/card`. Both paths exclude missing group labels and groups
+  below `min_group_size`. Report any missing assessment and groups without enough rows.
 - A zero true positive rate in any group is a finding, whatever the overall score.
 
 ## Write the review

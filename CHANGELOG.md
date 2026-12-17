@@ -20,6 +20,8 @@ package and the command stay `autoxgb`.
 
 ### Added
 
+- Governed binary fits can reserve columns for group metrics. The selected model's
+  card reports them only after the out-of-time holdout is unsealed (#146).
 - Claude Code and Codex plugin: `.claude-plugin/` manifests, `.mcp.json` that starts both
   MCP servers, skills for governed training, model review and model cards, the
   `/autoxgb:train` and `/autoxgb:doctor` commands, and a setup guide in

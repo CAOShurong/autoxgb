@@ -211,9 +211,13 @@ class AutoXGBTrainer:
         self.temporal_forecaster: Optional[Any] = None
         self.is_temporal: bool = task == "forecasting"
 
-    def _detect_task(self, y: Union[pd.Series, np.ndarray]) -> str:
+    @staticmethod
+    def _detect_task(y: Union[pd.Series, np.ndarray], metric: str | None = None) -> str:
         """Auto-detect task type from target variable."""
         y_vals = cast(np.ndarray, y.values) if isinstance(y, pd.Series) else np.asarray(y)
+        # Small samples of integer prices can look like class labels.
+        if y_vals.dtype.kind in "iuf" and metric in (*_VALID_METRICS["regression"], "r2"):
+            return "regression"
         if y_vals.dtype == object or y_vals.dtype == bool:
             return "classification"
         unique_vals = np.unique(y_vals)
@@ -439,10 +443,7 @@ class AutoXGBTrainer:
 
         task = self.task
         if task == "auto":
-            task = self._detect_task(y)
-            # Small samples of integer prices can look like class labels.
-            if y.dtype.kind in "iuf" and self.metric in (*_VALID_METRICS["regression"], "r2"):
-                task = "regression"
+            task = self._detect_task(y, self.metric)
             self.task = task
         self.optimisation_metric = self.metric or (
             "f1_score" if task == "classification" else "rmse"
@@ -864,23 +865,13 @@ class AutoXGBTrainer:
         self.holdout_features_ = X_val
 
         if evaluation_only is not None:
-            from autoxgb.reporting.bias_analyzer import BiasAnalyzer
-
             # X_val indexes the sorted frame for a time split, the input for a random split.
             held = order[X_val.index] if time_aware else X_val.index
-            scores = self._probabilities(X_val_encoded)[:, 1].astype(float)
-            # Match predict's inclusive alert cutoff, or argmax's negative tie at 0.5.
-            point = self.validation_info.get("operating_point")
-            threshold = point["threshold"] if point else None
-            positive = scores >= threshold if threshold is not None else scores > 0.5
-            assert self.classes_ is not None
-            self.holdout_group_report_ = BiasAnalyzer(
-                positive.astype(int), y_val.to_numpy(), evaluation_only.iloc[held]
-            ).holdout_report(
+            self.holdout_group_report_ = self._group_report(
+                self._probabilities(X_val_encoded)[:, 1],
+                y_val.to_numpy(),
+                evaluation_only.iloc[held],
                 min_group_size,
-                positive_label=str(self.classes_[1]),
-                calibrated=self.calibrator_ is not None,
-                operating_threshold=threshold,
             )
 
         # Fit raw feature bins before imputation, using exactly the final model's rows.
@@ -987,6 +978,24 @@ class AutoXGBTrainer:
             raise ValueError("predict_proba only available for classification tasks")
         X_encoded = self._encode(X)
         return self._probabilities(X_encoded)
+
+    def _group_report(
+        self, scores: np.ndarray, labels: np.ndarray, groups: pd.DataFrame, min_group_size: int
+    ) -> str:
+        """Use the same positive class and cutoff on internal and out-of-time holdouts."""
+        from autoxgb.reporting.bias_analyzer import BiasAnalyzer
+
+        point = self.validation_info.get("operating_point")
+        threshold = point["threshold"] if point else None
+        scores = scores.astype(float)
+        positive = scores >= threshold if threshold is not None else scores > 0.5
+        assert self.classes_ is not None
+        return BiasAnalyzer(positive.astype(int), labels, groups).holdout_report(
+            min_group_size,
+            positive_label=str(self.classes_[1]),
+            calibrated=self.calibrator_ is not None,
+            operating_threshold=threshold,
+        )
 
     def _probabilities(self, X_encoded: pd.DataFrame) -> np.ndarray:
         assert self.model is not None

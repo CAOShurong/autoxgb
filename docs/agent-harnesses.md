@@ -371,7 +371,6 @@ what an agent can do from these harnesses:
 - [#140](https://github.com/esploro-group/autoxgb/issues/140): holdout state and fit counts in `list_governed_experiments`
 - [#144](https://github.com/esploro-group/autoxgb/issues/144): the date range of time columns in `profile_dataset`, for choosing the holdout
 - [#145](https://github.com/esploro-group/autoxgb/issues/145) and [#147](https://github.com/esploro-group/autoxgb/issues/147): clearer holdout and feature-count labels on governed model cards
-- [#146](https://github.com/esploro-group/autoxgb/issues/146): group metrics for governed models
 
 Issues with the [`ai-native`](https://github.com/esploro-group/autoxgb/issues?q=is%3Aopen+label%3Aai-native)
 label are open to contributors.

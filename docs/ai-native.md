@@ -99,8 +99,8 @@ claude mcp add autoxgb-governed -e AUTOXGB_HOME="$HOME/.autoxgb" -- \
 | --- | --- |
 | `start_experiment(path, target, time_column?, holdout_start?, holdout_end?, id_columns?, name?)` | Declare the experiment and seal the OOT window |
 | `list_governed_experiments()` | Experiments in the workspace |
-| `check_leakage(experiment_id, drop_columns?)` | Findings on the development rows; recorded |
-| `fit(experiment_id, n_trials?, drop_columns?, acknowledged?, n_splits?, gap?, metric?, template?, calibration?, monotone_constraints?)` | Leakage check, then a fit on development rows; recorded. Synchronous for now |
+| `check_leakage(experiment_id, drop_columns?, evaluation_only_columns?)` | Findings on the development rows; recorded |
+| `fit(experiment_id, n_trials?, drop_columns?, acknowledged?, n_splits?, gap?, metric?, template?, calibration?, monotone_constraints?, evaluation_only_columns?, min_group_size?)` | Leakage check, then a fit on development rows; recorded. Synchronous for now |
 | `experiment_report(experiment_id)` | Counts, each fit's features and development metrics, holdout state |
 | `unseal_holdout(experiment_id, model_id, reason)` | The single unseal; returns OOT metrics |
 | `model_card(experiment_id, model_id, intended_use?, limitations?)` | Card and inventory record with the governance section |
@@ -109,6 +109,22 @@ The governed server shares `AUTOXGB_HOME` with `autoxgb mcp`, so a governed
 model can be explained or scored there. Scoring a governed model on sealed rows
 through the main server is not yet blocked
 ([#129](https://github.com/esploro-group/autoxgb/issues/129)).
+
+### Group metrics on the out-of-time holdout
+
+For binary classification with a sealed window, pass the same `evaluation_only_columns`
+to `check_leakage` and `fit`. For example, use `["region"]` to compare regions without
+training on that column. Findings on these columns are warnings. Errors on training
+features still block the fit. Keep the group columns in the source data and out of
+`drop_columns`.
+
+The fit records the column names and `min_group_size` in the ledger. The card and
+inventory identify the reserved columns while the holdout is sealed. No group metrics
+are computed on the development split. Once you unseal the holdout, call `model_card`
+for the selected model to see selection rates, true positive rates and false positive
+rates on those out-of-time rows. The table excludes missing labels and groups below
+`min_group_size` (default 30, minimum 2). Regenerating the card reuses the recorded
+aggregates. A missing table is no evidence of fairness.
 
 ### Error codes
 

@@ -46,10 +46,13 @@ and that no sealed holdout exists. The CLI equivalent for the inventory record i
 
 ## Group metrics
 
-A Bias Analysis section with holdout metrics per group appears only for models trained with
-`evaluation_only_columns` through `train_model`. A governed fit cannot request them yet (issue #146), so
-add "Group fairness not assessed" to `limitations` for governed models unless the user has
-another analysis to cite.
+For a governed binary fit, list `inventory.governance.evaluation_only_columns`. Report
+group metrics from the governed card's Bias Analysis section only for the model chosen
+at unseal. They describe the out-of-time rows. Do not unseal a holdout to write a card.
+For `train_model` on the main server, the group table uses its internal holdout.
+
+Both tables exclude missing labels and groups below `min_group_size`. If there is no
+assessment to cite, add "Group fairness not assessed" to `limitations`.
 
 More: [model cards and inventory](https://github.com/esploro-group/autoxgb/blob/main/docs/model-risk.md#model-inventory),
 [inventory schema](https://github.com/esploro-group/autoxgb/blob/main/docs/schemas/inventory.schema.json).
