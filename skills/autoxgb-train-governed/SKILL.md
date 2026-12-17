@@ -32,7 +32,10 @@ holdout sealed. Your job is to stay inside the experiment and report what it rec
    `customer_id`) as `id_columns`. Tell the user the window you chose and why.
 3. **Start the experiment.** `start_experiment(path, target, time_column, holdout_start,
    id_columns, name)`. Keep the `experiment_id`. Rows on or after `holdout_start` are sealed.
-4. **Check leakage.** `check_leakage(experiment_id)`. For each finding read `code`, `column`,
+4. **Check leakage.** For binary group comparisons, pass the same `evaluation_only_columns`
+   to `check_leakage` and `fit`. Keep them out of `drop_columns`. Findings on these columns
+   are warnings. Only the selected model gets a group table, after the out-of-time unseal.
+   Call `check_leakage(experiment_id)`. For each finding read `code`, `column`,
    `evidence` and `suggested_action`. Errors block the fit. Drop the column, or put it in
    `acknowledged` as `{column: reason}` only after you have checked, and can say, why it is
    known at decision time. Report warnings (`time_proxy`, `outcome_name`, a `missingness_proxy`

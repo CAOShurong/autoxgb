@@ -417,3 +417,77 @@ def test_fit_refuses_changed_data_and_reserved_arguments(tmp_path: Path, credit_
     with pytest.raises(GovernanceError) as err:
         exp.fit(n_trials=1)
     assert err.value.code == "DATA_CHANGED"
+
+
+def test_governed_groups_only_use_the_selected_models_unsealed_rows(tmp_path: Path):
+    frame = credit_frame()
+    frame["default"] = frame["default"].map({0: "no", 1: "yes"})
+    frame["region"] = "dev_" + frame["default"]
+    frame.loc[334:, "region"] = ["new_group"] * 34 + ["other"] * 30 + ["tiny"] * 2
+    path = tmp_path / "credit.csv"
+    frame.to_csv(path, index=False)
+    ws = Workspace(tmp_path / "ws")
+    exp = GovernedExperiment.start(
+        path, "default", time_column="application_date", holdout_start="2019-12-01", workspace=ws
+    )
+    groups = ["region"]
+    # A proxy reserved for evaluation must not excuse a leak in an actual feature.
+    check = exp.check_leakage(evaluation_only_columns=groups)
+    assert check.columns_to_drop == LEAKS
+    assert any(f.column == "region" for f in check.warnings)
+    with pytest.raises(LeakageError) as blocked:
+        exp.fit(n_trials=1, evaluation_only_columns=groups)
+    assert blocked.value.report.columns_to_drop == LEAKS
+
+    params = dict(n_trials=1, n_splits=2, drop_columns=LEAKS, evaluation_only_columns=groups)
+    fit = exp.fit(**params, min_group_size=30)
+    model = fit["model_id"]
+    assert "region" not in fit["features"] and "region" not in ws.get_model(model)["input_columns"]
+    cached = pd.read_csv(next((exp.dir / "data").glob("*.csv")))
+    assert "region" not in cached and cached["application_date"].max() < "2019-12-01"
+    assert any(w["column"] == "region" for w in fit["leakage_warnings"])
+    assert "Holdout group metrics" not in exp.model_card(model)["markdown"]
+    assert not (ws.models_dir / model / "model_card.groups.md").exists()
+    other = exp.fit(**params, min_group_size=40)["model_id"]
+
+    exp.unseal(model, "First candidate selected on development metrics")
+    trainer = ws.load_trainer(model)
+    rows = frame.iloc[334:368]
+    scores = trainer.predict_proba(rows[ws.get_model(model)["input_columns"]])[:, 1]
+    rate = (scores > 0.5).mean()
+    # Reopening the card must use the recorded aggregates, not evaluate the holdout again.
+    exp = GovernedExperiment(exp.experiment_id, ws)
+    card = exp.model_card(model)
+    assert f"| new_group | 34 | {rate:.4f} |" in card["markdown"]
+    assert "| other | 30 |" in card["markdown"]
+    assert "Positive class: yes" in card["markdown"]
+    assert "tiny" not in card["markdown"] and "dev_yes" not in card["markdown"]
+    assert "new_group" not in json.dumps(exp.model_card(other))
+    assert exp.report()["counts"]["holdout_evaluations"] == 1
+    assert exp.ledger.verify() == []
+
+
+def test_governed_group_options_require_valid_columns_and_a_window(
+    credit_csv: Path, tmp_path: Path
+):
+    ws = Workspace(tmp_path / "ws")
+    plain = GovernedExperiment.start(credit_csv, "default", workspace=ws)
+    with pytest.raises(GovernanceError) as err:
+        plain.fit(evaluation_only_columns=["region"])
+    assert err.value.code == "NO_HOLDOUT"
+    exp = GovernedExperiment.start(
+        credit_csv,
+        "default",
+        time_column="application_date",
+        holdout_start="2019-12-01",
+        workspace=ws,
+    )
+    for columns in [["default"], ["application_date"], ["missing"], ["region", "region"]]:
+        with pytest.raises(GovernanceError, match="evaluation_only_columns"):
+            exp.fit(evaluation_only_columns=columns)
+    for size in (1, True, 2.5):
+        with pytest.raises(GovernanceError, match="min_group_size"):
+            exp.fit(evaluation_only_columns=["region"], min_group_size=size)
+    with pytest.raises(GovernanceError, match="binary classification"):
+        exp.fit(evaluation_only_columns=["region"], metric="rmse")
+    assert exp.report()["counts"]["fit_attempts"] == 0

@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,7 @@ from autoxgb.governance.errors import GovernanceError
 from autoxgb.governance.holdout import OutOfTimeWindow, SealedHoldout
 from autoxgb.governance.leakage import LeakageError, LeakageReport, check_leakage
 from autoxgb.governance.ledger import ExperimentLedger, data_fingerprint
+from autoxgb.training.trainer import AutoXGBTrainer, split_evaluation_columns
 from autoxgb.workspace import Workspace, WorkspaceError, _jsonable
 
 _ID = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -215,12 +217,47 @@ class GovernedExperiment:
 
     # ------------------------------------------------------------ leakage
 
-    def check_leakage(self, drop_columns: list[str] | None = None) -> LeakageReport:
-        """Run the leakage checks on the development rows a fit would use, and record them."""
-        frame = self._training_frame(list(drop_columns or []))
-        report = check_leakage(frame, self.spec["target"], time_column=self.spec["time_column"])
-        self._record_leakage(report, frame, list(drop_columns or []), context="check")
+    def check_leakage(
+        self,
+        drop_columns: list[str] | None = None,
+        evaluation_only_columns: list[str] | None = None,
+    ) -> LeakageReport:
+        """Check development rows, treating evaluation-only findings as warnings."""
+        _, report = self._checked_frame(list(drop_columns or []), evaluation_only_columns, "check")
         return report
+
+    def _checked_frame(
+        self, drop: list[str], evaluation_only: list[str] | None, context: str
+    ) -> tuple[pd.DataFrame, LeakageReport]:
+        frame = self._training_frame(drop)
+        target, time_column = self.spec["target"], self.spec["time_column"]
+        if evaluation_only:
+            self._require_holdout()
+        try:
+            training, _ = split_evaluation_columns(
+                frame, evaluation_only, target=target, time_column=time_column, entity_column=None
+            )
+        except ValueError as exc:
+            raise GovernanceError(str(exc), code="INVALID_ARGUMENT") from exc
+
+        report = check_leakage(frame, target, time_column=time_column)
+        if evaluation_only:
+            # Keep proxy findings visible without blocking training on unrelated features.
+            report.findings = [
+                (
+                    replace(
+                        f,
+                        severity="warning",
+                        suggested_action="Review this evaluation-only column for potential bias",
+                    )
+                    if f.column in evaluation_only
+                    else f
+                )
+                for f in report.findings
+            ]
+            report.findings.sort(key=lambda f: f.severity != "error")
+        self._record_leakage(report, training, drop, context=context)
+        return training, report
 
     def _record_leakage(
         self, report: LeakageReport, frame: pd.DataFrame, drop: list[str], context: str
@@ -247,6 +284,8 @@ class GovernedExperiment:
         n_trials: int = 10,
         drop_columns: list[str] | None = None,
         acknowledged: dict[str, str] | None = None,
+        evaluation_only_columns: list[str] | None = None,
+        min_group_size: int = 30,
         _structured_failures: bool = False,
         **train_kwargs: Any,
     ) -> dict[str, Any]:
@@ -257,6 +296,9 @@ class GovernedExperiment:
             drop_columns: Columns to leave out of this fit.
             acknowledged: ``{column: reason}`` for leakage errors you have checked and
                 judge to be false positives. The reasons are recorded.
+            evaluation_only_columns: Group columns excluded from training. Only the
+                selected model gets group metrics, when its out-of-time holdout is unsealed.
+            min_group_size: Minimum number of holdout rows for a group to be reported.
             **train_kwargs: Passed to :meth:`Workspace.train` (``n_splits``, ``gap``,
                 ``metric``, ``template``, ``calibration``, ...).
 
@@ -271,13 +313,31 @@ class GovernedExperiment:
             )
         drop = list(drop_columns or [])
         acknowledged = {str(k): str(v) for k, v in (acknowledged or {}).items()}
-        frame = self._training_frame(drop)
+        frame, report = self._checked_frame(drop, evaluation_only_columns, "fit")
         target, time_column = self.spec["target"], self.spec["time_column"]
-
-        report = check_leakage(frame, target, time_column=time_column)
-        self._record_leakage(report, frame, drop, context="fit")
         blocking = [f for f in report.errors if f.column not in acknowledged]
         params = {"n_trials": n_trials, **train_kwargs}
+        if evaluation_only_columns:
+            if (
+                isinstance(min_group_size, bool)
+                or not isinstance(min_group_size, int)
+                or min_group_size < 2
+            ):
+                raise GovernanceError(
+                    "min_group_size must be an integer of at least 2", code="INVALID_ARGUMENT"
+                )
+            task = train_kwargs.get("task", "auto")
+            labels = frame[target].dropna()
+            if task == "auto":
+                task = AutoXGBTrainer._detect_task(labels, train_kwargs.get("metric"))
+            if task != "classification" or labels.nunique() != 2:
+                raise GovernanceError(
+                    "Group metrics require binary classification", code="INVALID_ARGUMENT"
+                )
+            # Record the options without asking Workspace for a development group report.
+            params.update(
+                evaluation_only_columns=evaluation_only_columns, min_group_size=min_group_size
+            )
         fingerprint = data_fingerprint(frame)
         after_unseal = self.holdout is not None and not self.holdout.is_sealed
         if blocking:
@@ -384,8 +444,9 @@ class GovernedExperiment:
             )
         return self.holdout
 
-    def _evaluator(self, model_id: str):
-        if model_id not in self._model_ids():
+    def _evaluator(self, model_id: str, *, unsealing: bool = False):
+        fit = next((f for f in self.ledger.entries("fit") if f["model_id"] == model_id), None)
+        if fit is None:
             raise GovernanceError(
                 f"Model {model_id!r} was not fitted in this experiment",
                 code="UNKNOWN_MODEL",
@@ -396,15 +457,25 @@ class GovernedExperiment:
         columns = [*meta["input_columns"]]
         target = self.spec["target"]
 
+        params = fit["params"]
+        group_columns = params.get("evaluation_only_columns") if unsealing else None
+
         def evaluate(holdout: pd.DataFrame) -> dict[str, Any]:
-            return _holdout_metrics(trainer, holdout[columns], holdout[target], len(holdout))
+            return _holdout_metrics(
+                trainer,
+                holdout[columns],
+                holdout[target],
+                len(holdout),
+                groups=holdout[group_columns] if group_columns else None,
+                min_group_size=params.get("min_group_size", 30),
+            )
 
         return evaluate
 
     def unseal(self, model_id: str, reason: str) -> dict[str, Any]:
         """Unseal the holdout once, for ``model_id``, and return its OOT metrics."""
         holdout = self._require_holdout()
-        evaluate = self._evaluator(model_id)
+        evaluate = self._evaluator(model_id, unsealing=True)
         entry = holdout.unseal(self._load(), model_id=model_id, reason=reason, evaluate=evaluate)
         return {
             "ok": True,
@@ -538,7 +609,15 @@ class GovernedExperiment:
         }
 
 
-def _holdout_metrics(trainer: Any, X: pd.DataFrame, y: pd.Series, rows: int) -> dict[str, Any]:
+def _holdout_metrics(
+    trainer: Any,
+    X: pd.DataFrame,
+    y: pd.Series,
+    rows: int,
+    *,
+    groups: pd.DataFrame | None = None,
+    min_group_size: int = 30,
+) -> dict[str, Any]:
     from autoxgb.validation.evaluator import ModelEvaluator
 
     if trainer.task == "classification":
@@ -555,6 +634,10 @@ def _holdout_metrics(trainer: Any, X: pd.DataFrame, y: pd.Series, rows: int) -> 
         metrics = ModelEvaluator("classification").evaluate(y_true, proba.argmax(axis=1), proba)
         if proba.shape[1] == 2:
             metrics["brier_score"] = float(np.mean((proba[:, 1] - y_true) ** 2))
+            if groups is not None:
+                metrics["group_report"] = trainer._group_report(
+                    proba[:, 1], y_true, groups, min_group_size
+                )
     else:
         metrics = ModelEvaluator("regression").evaluate(np.asarray(y, float), trainer.predict(X))
     return _jsonable({"rows": rows, **metrics})
@@ -564,6 +647,11 @@ def _governance_block(exp: GovernedExperiment, model_id: str, report: dict[str, 
     fit = next(f for f in exp.ledger.entries("fit") if f["model_id"] == model_id)
     checks = exp.ledger.entries("leakage_check")
     last = next((c for c in reversed(checks) if c["seq"] < fit["seq"]), None)
+    holdout = report["holdout"]
+    if holdout and holdout["metrics"] and holdout["unsealed_for"] != model_id:
+        # The experiment-wide summary is shared. Group results belong to one model.
+        metrics = {k: v for k, v in holdout["metrics"].items() if k != "group_report"}
+        holdout = {**holdout, "metrics": metrics}
     return {
         "experiment_id": exp.experiment_id,
         "ledger_path": str(exp.ledger.path),
@@ -576,7 +664,8 @@ def _governance_block(exp: GovernedExperiment, model_id: str, report: dict[str, 
         "dropped_columns": fit.get("dropped_columns") or [],
         "acknowledged_findings": fit.get("acknowledged") or {},
         "leakage_findings_at_fit": last["findings"] if last else None,
-        "holdout": report["holdout"],
+        "evaluation_only_columns": fit["params"].get("evaluation_only_columns") or [],
+        "holdout": holdout,
         "notes": report["notes"],
     }
 
@@ -599,6 +688,8 @@ def _governance_markdown(g: dict[str, Any]) -> str:
         "this search, not a single pre-registered test.",
         f"- Training data SHA-256: `{g['training_data_sha256']}`",
     ]
+    if g["evaluation_only_columns"]:
+        lines.append("- Evaluation only: " + ", ".join(g["evaluation_only_columns"]))
     if g["dropped_columns"]:
         lines.append(f"- Columns dropped: {', '.join(f'`{c}`' for c in g['dropped_columns'])}")
     for column, reason in g["acknowledged_findings"].items():
@@ -630,4 +721,6 @@ def _governance_markdown(g: dict[str, Any]) -> str:
                 lines.append("")
     for note in g["notes"]:
         lines.append(f"- Note: {note}")
+    if h and (group_report := (h["metrics"] or {}).get("group_report")):
+        lines += ["", "## Bias Analysis", "", "Out-of-time holdout only.", "", group_report]
     return "\n".join(lines)

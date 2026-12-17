@@ -23,6 +23,7 @@ from functools import wraps
 from typing import Any
 
 from mcp.types import ToolAnnotations
+from pydantic import StrictInt
 
 from autoxgb import __version__
 from autoxgb.governance.errors import GovernanceError
@@ -114,11 +115,17 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
 
     @mcp.tool(annotations=WRITES)
     @_structured
-    def check_leakage(experiment_id: str, drop_columns: list[str] | None = None) -> dict[str, Any]:
+    def check_leakage(
+        experiment_id: str,
+        drop_columns: list[str] | None = None,
+        evaluation_only_columns: list[str] | None = None,
+    ) -> dict[str, Any]:
         """Check the development rows for target leakage, post-dated columns, identifiers and
         row counters. Errors block fit; each finding has a code, column and suggested_action.
-        The check is recorded in the ledger."""
-        return experiment(experiment_id).check_leakage(drop_columns).to_dict()
+        Findings on evaluation_only_columns are warnings. Pass the same columns to fit."""
+        return (
+            experiment(experiment_id).check_leakage(drop_columns, evaluation_only_columns).to_dict()
+        )
 
     @mcp.tool(annotations=WRITES)
     @_structured
@@ -133,12 +140,16 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
         template: str | None = None,
         calibration: str | None = None,
         monotone_constraints: dict[str, int] | None = None,
+        evaluation_only_columns: list[str] | None = None,
+        min_group_size: StrictInt = 30,
     ) -> dict[str, Any]:
         """Fit a model on development rows only (never the sealed holdout). Runs the leakage
         check first; blocking findings return error LEAKAGE_DETECTED unless the column is in
         drop_columns, or in acknowledged as {column: reason} after you have checked it. Every
         fit and trial is recorded. Returns development metrics and ledger counts, or
-        FIT_FAILED with the reason and fit number if training fails."""
+        FIT_FAILED with the reason and fit number if training fails. For binary classification,
+        evaluation_only_columns stay out of training. The selected model's card shows metrics
+        for groups with at least min_group_size rows only after the out-of-time unseal."""
         kwargs: dict[str, Any] = {"n_splits": n_splits, "gap": gap}
         for key, value in {
             "metric": metric,
@@ -152,6 +163,8 @@ def create_governed_server(workspace: Workspace | None = None) -> Any:
             n_trials=n_trials,
             drop_columns=drop_columns,
             acknowledged=acknowledged,
+            evaluation_only_columns=evaluation_only_columns,
+            min_group_size=min_group_size,
             _structured_failures=True,
             **kwargs,
         )
