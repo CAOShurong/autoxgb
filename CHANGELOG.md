@@ -143,6 +143,8 @@ package and the command stay `autoxgb`.
   origin, and `AUTOXGB_ALLOWED_HOSTS` to change the Host check. A wildcard origin is refused.
 
 ### Fixed
+- Studio and MCP remove lock files for finished training jobs and clean up
+  leftover files on startup without disturbing active jobs (#148).
 - `missingness_proxy` and `target_proxy` leakage findings now use
   severity-appropriate wording: warnings say the column "strongly separates
   the target" instead of "separates the target almost perfectly", which is
