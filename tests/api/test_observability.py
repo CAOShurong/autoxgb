@@ -3,6 +3,7 @@
 import json
 import sqlite3
 import tempfile
+import time
 from contextlib import closing
 from uuid import UUID
 
@@ -10,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from autoxgb.api.server import create_app
+from tests.api._jobs import wait_for_experiment
 
 
 def test_ready_requires_existing_database_and_recovers(tmp_path):
@@ -127,6 +129,7 @@ def test_ready_does_not_migrate_or_accept_read_only_database(tmp_path, monkeypat
         assert not data.exists()
 
 
+@pytest.mark.slow
 def test_job_signals_and_prediction_metrics(tmp_path, monkeypatch, capsys):
     pytest.importorskip("prometheus_client")
     monkeypatch.setenv("AUTOXGB_LOG_FORMAT", "json")
@@ -142,13 +145,22 @@ def test_job_signals_and_prediction_metrics(tmp_path, monkeypatch, capsys):
                 json={"dataset_id": upload.json()["id"], "target_column": target, "n_trials": 1},
             )
             assert r.is_success
+            expected = "completed" if target == "target" else "failed"
+            assert wait_for_experiment(client, r.json()["id"]) == expected
         model = client.get("/api/models").json()[0]
         result = client.post(
             f"/api/models/{model['id']}/predict",
             json={"data": [{"x": 12, "unused": "private-value"}]},
         )
         assert result.is_success
-        text = client.get("/metrics").text
+        # The reaper publishes final metrics after the worker exits.
+        deadline = time.monotonic() + 30
+        while True:
+            text = client.get("/metrics").text
+            if 'autoxgb_training_jobs_total{status="failed"} 1.0' in text:
+                break
+            assert time.monotonic() < deadline, text
+            time.sleep(0.1)
         assert 'autoxgb_training_jobs_total{status="completed"} 1.0' in text
         assert 'autoxgb_training_jobs_total{status="failed"} 1.0' in text
         assert "autoxgb_trial_duration_seconds_count 1.0" in text

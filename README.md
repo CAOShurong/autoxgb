@@ -274,6 +274,7 @@ form.
 | `profile_dataset` | Shape, types, missingness, likely time columns, class balance |
 | `list_domain_templates` | Finance and other domain presets |
 | `train_model` | Starts a job (walk-forward if `time_column` is set) and returns a `job_id` |
+| `cancel_job` | Request cancellation between trials |
 | `get_job` / `list_jobs` | Optuna progress; on completion, holdout metrics, fold summary, top SHAP features |
 | `list_models` / `get_model` | Saved models with periods, folds, hyperparameters, metrics |
 | `predict` | Predictions and probabilities for a file or inline records |

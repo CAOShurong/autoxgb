@@ -15,6 +15,9 @@ package and the command stay `autoxgb`.
 - Studio schema 0 → 1 converts managed dataset and model paths to paths relative
   to the data directory on start-up. [Back up before upgrading](docs/upgrading.md).
 
+- Studio schema 1 → 2 adds persistent training jobs and marks legacy running
+  experiments as interrupted. Stop the old server before upgrading.
+
 ### Added
 
 - Claude Code and Codex plugin: `.claude-plugin/` manifests, `.mcp.json` that starts both
@@ -40,6 +43,9 @@ package and the command stay `autoxgb`.
   comparison fields. It also filters camelCase credential names and provider
   keys, checks calibration ranges and interval ordering, and omits monitoring
   evidence with more than 100 score PSI values.
+- Studio and MCP training jobs run in local subprocesses. Check earlier results
+  after a restart, cancel a job between trials and identify interrupted runs.
+  See the [Studio guide](docs/studio-guide.md) and [MCP tools](docs/mcp.md).
 - Compare two binary classifiers on one holdout with paired intervals, realised alert budgets and an optional logistic benchmark in the CLI, workspace and MCP.
 
 - Report binary holdout metrics by group on model cards and in the training

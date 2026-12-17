@@ -202,7 +202,7 @@
           </div>
 
           <!-- Progress Bar -->
-          <div v-if="experimentsStore.currentExperiment.status === 'running'">
+          <div v-if="isTrainingActive(experimentsStore.currentExperiment.status)">
             <div class="mb-2">
               <div class="flex justify-between text-sm text-gray-500">
                 <span>Progress</span>
@@ -216,9 +216,22 @@
               ></div>
             </div>
             <p class="text-xs text-gray-500 mt-2">
-              {{ statusMessage || `Trial ${currentTrial} of ${config.nTrials}` }}
+              {{ experimentsStore.currentExperiment.message }}
             </p>
+            <button
+              class="btn btn-secondary w-full mt-4 disabled:opacity-50"
+              :disabled="trainingStore.loading || experimentsStore.currentExperiment.status === 'cancelling'"
+              @click="requestCancellation"
+            >
+              {{ experimentsStore.currentExperiment.status === 'cancelling' ? 'Cancelling…' : 'Cancel training' }}
+            </button>
           </div>
+          <p
+            v-if="experimentsStore.currentExperiment.status === 'interrupted'"
+            class="text-sm text-gray-500"
+          >
+            Training stopped before completion. Start a new run to try again.
+          </p>
 
           <!-- Results -->
           <div v-if="experimentsStore.currentExperiment.status === 'completed' && experimentsStore.currentExperiment.metrics">
@@ -275,7 +288,8 @@ import { ref, computed, onMounted, onUnmounted, reactive, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDatasetsStore } from '@/stores/datasets'
 import { useExperimentsStore } from '@/stores/experiments'
-import { useTrainingStore } from '@/stores/training'
+import { isTrainingActive, useTrainingStore } from '@/stores/training'
+import { getExperiment } from '@/services/api'
 import { useUIStore } from '@/stores/ui'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { PlayCircleIcon, ClockIcon } from '@heroicons/vue/24/outline'
@@ -288,10 +302,9 @@ const trainingStore = useTrainingStore()
 const uiStore = useUIStore()
 
 const training = ref(false)
-const trainingProgress = ref(0)
-const currentTrial = ref(0)
-const pollInterval = ref<number | null>(null)
-const wsUnsubscribe = ref<(() => void) | null>(null)
+const trainingProgress = computed(() => experimentsStore.currentExperiment?.progress ?? 0)
+let pollTimer: number | undefined
+let generation = 0
 
 const config = reactive({
   datasetId: route.query.dataset ? Number(route.query.dataset) : null,
@@ -311,7 +324,6 @@ const config = reactive({
 })
 
 const taskOptions = ['Auto-detect', 'classification', 'regression']
-const statusMessage = ref('')
 
 const selectedDataset = computed(() => {
   return datasetsStore.datasets.find((d) => d.id === config.datasetId)
@@ -347,8 +359,7 @@ async function startTraining() {
   if (!canTrain.value) return
 
   training.value = true
-  trainingProgress.value = 0
-  currentTrial.value = 0
+  trainingStore.clearTraining()
 
   try {
     trainingStore.addLog('Starting training...')
@@ -370,9 +381,7 @@ async function startTraining() {
 
     trainingStore.addLog(`Experiment #${experiment.id} created: ${config.name}`)
 
-    // The API records per-trial progress; poll it (the WebSocket channel is optional)
-    setupPolling(experiment.id)
-
+    await router.replace({ query: { ...route.query, experiment: experiment.id } })
   } catch (error: any) {
     uiStore.addNotification({
       type: 'error',
@@ -384,66 +393,76 @@ async function startTraining() {
   }
 }
 
-function setupPolling(experimentId: number) {
-  let lastMessage = ''
-
-  // Poll for status updates
-  pollInterval.value = window.setInterval(async () => {
-    await experimentsStore.fetchExperiment(experimentId)
-
-    if (experimentsStore.currentExperiment) {
-      const status = experimentsStore.currentExperiment.status
-
-      const exp: any = experimentsStore.currentExperiment
-      if (exp.message && exp.message !== lastMessage) {
-        lastMessage = exp.message
-        statusMessage.value = exp.message
-        trainingStore.addLog(exp.message)
-        const m = /trial (\d+)\/(\d+)/i.exec(exp.message)
-        if (m) currentTrial.value = Number(m[1])
-      }
-      if (status === 'running') {
-        trainingProgress.value = exp.progress ?? trainingProgress.value
-      } else if (status === 'completed') {
-        trainingProgress.value = 100
-        currentTrial.value = config.nTrials
-        trainingStore.addLog('Training completed successfully!')
-        cleanup()
-
-        uiStore.addNotification({
-          type: 'success',
-          title: 'Training complete',
-          message: `${config.name} finished training`,
-        })
-      } else if (status === 'failed') {
-        trainingStore.addLog(`Training failed: ${exp.message || 'unknown error'}`)
-        cleanup()
-
-        uiStore.addNotification({
-          type: 'error',
-          title: 'Training failed',
-          message: 'Check logs for details',
-        })
-      }
+async function requestCancellation() {
+  const exp = experimentsStore.currentExperiment
+  if (!exp || trainingStore.loading) return
+  try {
+    const status = await trainingStore.requestCancellation(exp.id)
+    if (experimentsStore.currentExperiment?.id === exp.id) {
+      exp.status = status
+      // Refresh the result too if training finished before cancellation.
+      setupPolling(exp.id)
     }
-  }, 2000)
+  } catch (error: any) {
+    uiStore.addNotification({
+      type: 'error',
+      title: 'Failed to cancel training',
+      message: error.message || 'Check the current training status and retry.',
+    })
+  }
 }
 
-function cleanup() {
-  training.value = false
+function setupPolling(experimentId: number) {
   stopPolling()
+  training.value = true
+  const current = generation
+  let lastMessage = ''
 
-  if (wsUnsubscribe.value) {
-    wsUnsubscribe.value()
-    wsUnsubscribe.value = null
+  async function poll() {
+    try {
+      const { data: exp } = await getExperiment(experimentId)
+      if (current !== generation) return
+      experimentsStore.currentExperiment = exp
+      if (exp.message && exp.message !== lastMessage) {
+        lastMessage = exp.message
+        trainingStore.addLog(exp.message)
+      }
+      if (!isTrainingActive(exp.status)) {
+        stopPolling()
+        if (exp.status === 'completed') {
+          uiStore.addNotification({
+            type: 'success',
+            title: 'Training complete',
+            message: exp.name + ' finished training',
+          })
+        } else if (exp.status === 'failed') {
+          uiStore.addNotification({
+            type: 'error',
+            title: 'Training failed',
+            message: 'Check logs for details',
+          })
+        }
+        return
+      }
+    } catch (error: any) {
+      if (current !== generation) return
+      if (error.response?.status === 404) {
+        stopPolling()
+        experimentsStore.currentExperiment = null
+        trainingStore.addLog('Experiment not found')
+        return
+      }
+      // A local server restart can temporarily interrupt polling.
+    }
+    pollTimer = window.setTimeout(poll, 2000)
   }
+
+  poll()
 }
 
 function stopPolling() {
-  if (pollInterval.value) {
-    clearInterval(pollInterval.value)
-    pollInterval.value = null
-  }
+  generation++
+  window.clearTimeout(pollTimer)
   training.value = false
 }
 
@@ -469,12 +488,17 @@ onMounted(async () => {
   }
 })
 
-// Cleanup on unmount
-onUnmounted(() => {
-  cleanup()
-})
+watch(() => route.query.experiment, (value) => {
+  stopPolling()
+  const id = Number(value)
+  if (Number.isSafeInteger(id) && id > 0) {
+    if (experimentsStore.currentExperiment?.id !== id) {
+      experimentsStore.currentExperiment = null
+      trainingStore.clearTraining()
+    }
+    setupPolling(id)
+  }
+}, { immediate: true })
 
-watch(() => route.path, () => {
-  cleanup()
-})
+onUnmounted(stopPolling)
 </script>

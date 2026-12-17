@@ -9,8 +9,8 @@ Run::
     autoxgb mcp --transport streamable-http --port 8765
 
 Training is long-running, so ``train_model`` returns a ``job_id`` straight away
-(or waits up to ``wait_seconds``); poll ``get_job`` for progress. Jobs run in a
-small thread pool inside the server process.
+(or waits up to ``wait_seconds``); poll ``get_job`` for progress. Jobs run in bounded
+subprocesses. Status and results live in the workspace SQLite database.
 
 Environment:
     AUTOXGB_HOME          workspace directory (default ``~/.autoxgb``)
@@ -22,13 +22,13 @@ from __future__ import annotations
 
 import logging
 import os
+import sqlite3
 import sys
-import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
-from contextvars import copy_context
-from functools import wraps
+from functools import partial, wraps
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Literal
@@ -46,6 +46,7 @@ except ImportError:  # mcp 1.x
     MCP_V2 = False
 
 from autoxgb import __version__
+from autoxgb._jobs import JobRunner, Worker
 from autoxgb.utils.logger import request_id, setup_logger
 from autoxgb.workspace import Workspace, WorkspaceError, list_templates
 
@@ -67,7 +68,9 @@ WRITES = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHin
 class Job:
     job_id: str
     params: dict[str, Any]
-    status: Literal["queued", "running", "completed", "failed"] = "queued"
+    status: Literal[
+        "queued", "running", "cancelling", "cancelled", "interrupted", "completed", "failed"
+    ] = "queued"
     created_at: str = field(default_factory=lambda: _now())
     started_at: str | None = None
     finished_at: str | None = None
@@ -116,49 +119,47 @@ def _log_tool(func):
     return wrapped
 
 
+def _train(root: Path, allowed_dirs: list[Path], params: dict[str, Any], job: Worker) -> None:
+    # Keep partial files outside the model registry. Publish the whole directory
+    # (model, sidecars and metadata) in one rename on the same filesystem.
+    with TemporaryDirectory(dir=root) as staging:
+        temporary = Workspace(staging, allowed_dirs=list(allowed_dirs))
+        result = temporary.train(**params, progress_callback=job.progress)
+        model = result["model_id"]
+
+        def publish(db: sqlite3.Connection) -> None:
+            (temporary.models_dir / model).rename(root / "models" / model)
+
+        job.finish(publish, result)
+
+
 class JobManager:
     def __init__(self, workspace: Workspace, max_workers: int = 1) -> None:
         self.workspace = workspace
-        self.jobs: dict[str, Job] = {}
-        self._lock = threading.Lock()
-        self._pool = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="autoxgb-job")
+        self.runner = JobRunner(workspace.root / "jobs.db", logger, max_workers)
 
     def submit(self, params: dict[str, Any]) -> Job:
-        job = Job(job_id=uuid.uuid4().hex[:12], params=params)
-        with self._lock:
-            self.jobs[job.job_id] = job
-        logger.info("Training queued", extra={"job_id": job.job_id})
-        self._pool.submit(copy_context().run, self._run, job)
-        return job
-
-    def _run(self, job: Job) -> None:
-        job.status = "running"
-        job.started_at = _now()
-        logger.info("Training running", extra={"job_id": job.job_id})
-
-        def on_progress(p: dict[str, Any]) -> None:
-            job.progress = p
-
-        try:
-            job.result = self.workspace.train(**job.params, progress_callback=on_progress)
-            job.status = "completed"
-        except Exception as exc:  # surfaced to the client via get_job
-            job.error = f"{type(exc).__name__}: {exc}"
-            job.status = "failed"
-        finally:
-            job.finished_at = _now()
-            logger.info("Training %s", job.status, extra={"job_id": job.job_id})
+        job_id = uuid.uuid4().hex[:12]
+        logger.info("Training queued", extra={"job_id": job_id})
+        self.runner.submit(
+            partial(_train, self.workspace.root, self.workspace.allowed_dirs, params),
+            params,
+            job_id=job_id,
+        )
+        return self.get(job_id)
 
     def get(self, job_id: str) -> Job:
-        try:
-            return self.jobs[job_id]
-        except KeyError:
-            raise WorkspaceError(f"Unknown job id: {job_id!r}") from None
+        rows = self.runner.records(job_id)
+        if not rows:
+            raise WorkspaceError(f"Unknown job id: {job_id!r}")
+        return Job(**rows[0])
 
-    def wait(self, job: Job, seconds: float) -> None:
+    def wait(self, job: Job, seconds: float) -> Job:
         deadline = time.monotonic() + max(0.0, seconds)
-        while job.status in ("queued", "running") and time.monotonic() < deadline:
-            time.sleep(0.2)
+        while job.status in ("queued", "running", "cancelling") and time.monotonic() < deadline:
+            time.sleep(0.1)
+            job = self.get(job.job_id)
+        return job
 
 
 def create_server(
@@ -177,6 +178,7 @@ def create_server(
         mcp = _ServerClass("autoxgb", instructions=INSTRUCTIONS, version=__version__)
     else:
         mcp = _ServerClass("autoxgb", instructions=INSTRUCTIONS, host=host, port=port)
+    mcp._autoxgb_jobs = jobs
     mcp._autoxgb_http = {"host": host, "port": port}
 
     @mcp.tool(annotations=READ_ONLY)
@@ -271,25 +273,33 @@ def create_server(
         ws.resolve_data_path(path)
         job = jobs.submit(params)
         if wait_seconds:
-            jobs.wait(job, min(float(wait_seconds), 300.0))
+            job = jobs.wait(job, min(float(wait_seconds), 300.0))
         return job.view()
 
     @mcp.tool(annotations=READ_ONLY)
     @_log_tool
     def get_job(job_id: str) -> dict[str, Any]:
-        """Status of a training job: queued | running | completed | failed, Optuna
+        """Status of a training job: queued | running | cancelling | cancelled | interrupted | completed | failed, Optuna
         progress (trial / n_trials / best_value), and on completion the model_id,
         holdout metrics, walk-forward fold summary and top SHAP features."""
+        return jobs.get(job_id).view()
+
+    @mcp.tool(annotations=WRITES)
+    @_log_tool
+    def cancel_job(job_id: str) -> dict[str, Any]:
+        """Request cancellation between trials. Poll get_job until cancelled."""
+        jobs.get(job_id)
+        jobs.runner.cancel(job_id)
         return jobs.get(job_id).view()
 
     @mcp.tool(annotations=READ_ONLY)
     @_log_tool
     def list_jobs() -> list[dict[str, Any]]:
-        """List training jobs started by this server process (most recent first)."""
+        """List training jobs in this workspace (most recent first)."""
         return [
             {k: j.view()[k] for k in ("job_id", "status", "created_at", "finished_at", "progress")}
             | {"model_id": (j.result or {}).get("model_id"), "error": j.error}
-            for j in sorted(jobs.jobs.values(), key=lambda j: j.created_at, reverse=True)
+            for j in (Job(**row) for row in jobs.runner.records())
         ]
 
     @mcp.tool(annotations=READ_ONLY)
@@ -423,6 +433,14 @@ def _run_stdio(mcp: Any) -> None:
     import anyio
     from mcp.server.stdio import stdio_server
 
+    # Reserve stdin for MCP. A spawned worker must not inherit the pipe
+    # while the server is blocked waiting for its next JSON-RPC request.
+    input_fd = os.dup(sys.stdin.fileno())
+    with open(os.devnull, "rb") as empty:
+        os.dup2(empty.fileno(), sys.stdin.fileno())
+    proto_in = anyio.wrap_file(
+        io.TextIOWrapper(os.fdopen(input_fd, "rb"), encoding="utf-8", errors="replace")
+    )
     proto_fd = os.dup(sys.stdout.fileno())
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
     proto_out = anyio.wrap_file(
@@ -432,7 +450,7 @@ def _run_stdio(mcp: Any) -> None:
     )
 
     async def _serve() -> None:
-        async with stdio_server(stdout=proto_out) as (read_stream, write_stream):
+        async with stdio_server(stdin=proto_in, stdout=proto_out) as (read_stream, write_stream):
             server = _lowlevel(mcp)
             await server.run(read_stream, write_stream, server.create_initialization_options())
 
@@ -449,16 +467,19 @@ def main(
     ws = Workspace(home) if home else Workspace()
     mcp = create_server(ws, host=host, port=port)
     logger.info("Starting MCP server %s over %s", __version__, transport)
-    if transport == "stdio":
-        _run_stdio(mcp)
-    elif transport in ("streamable-http", "http", "sse"):
-        kind = "sse" if transport == "sse" else "streamable-http"
-        if MCP_V2:
-            mcp.run(kind, host=host, port=port)
+    try:
+        if transport == "stdio":
+            _run_stdio(mcp)
+        elif transport in ("streamable-http", "http", "sse"):
+            kind = "sse" if transport == "sse" else "streamable-http"
+            if MCP_V2:
+                mcp.run(kind, host=host, port=port)
+            else:
+                mcp.run(transport=kind)
         else:
-            mcp.run(transport=kind)
-    else:
-        raise SystemExit(f"Unknown transport {transport!r}")
+            raise SystemExit(f"Unknown transport {transport!r}")
+    finally:
+        mcp._autoxgb_jobs.runner.close()
 
 
 def cli() -> None:

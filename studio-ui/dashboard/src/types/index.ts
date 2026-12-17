@@ -15,7 +15,9 @@ export interface Dataset {
 }
 
 export type TaskType = 'auto' | 'classification' | 'regression' | 'forecasting'
-export type ExperimentStatus = 'pending' | 'running' | 'completed' | 'failed'
+export type ExperimentStatus =
+  | 'pending' | 'queued' | 'running' | 'cancelling'
+  | 'cancelled' | 'interrupted' | 'completed' | 'failed'
 
 export interface Experiment {
   id: number
@@ -32,6 +34,8 @@ export interface Experiment {
   horizon?: number
   frequency?: string
   status: ExperimentStatus
+  progress?: number
+  message?: string
   metrics?: Record<string, number>
   bestParams?: Record<string, any>
   featureImportance?: FeatureImportance[]

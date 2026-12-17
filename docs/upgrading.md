@@ -42,6 +42,9 @@ Studio runs numbered migrations in order on start-up and refuses a newer
 schema than it supports. See **Migrations** in the [changelog](../CHANGELOG.md)
 before upgrading. Schema 1 stores the paths of managed datasets and models
 relative to the data directory. An unversioned database starts at schema 0.
+Schema 2 adds a training job table and marks older in-process experiments left
+running as interrupted. Stop the old server before upgrading. Existing completed
+experiments, datasets and models are preserved.
 
 The database version is independent of the [training manifest](https://github.com/esploro-group/autoxgb/issues/70).
 The manifest records the AutoXGBoost and XGBoost versions used to train the

@@ -1,7 +1,11 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import type { TrainingProgress } from '@/types'
-import { getTrainingStatus } from '@/services/api'
+import type { ExperimentStatus, TrainingProgress } from '@/types'
+import { cancelTraining, getTrainingStatus } from '@/services/api'
+
+export function isTrainingActive(status: ExperimentStatus) {
+  return status === 'queued' || status === 'running' || status === 'cancelling'
+}
 
 export const useTrainingStore = defineStore('training', () => {
   const currentTraining = ref<TrainingProgress | null>(null)
@@ -22,6 +26,16 @@ export const useTrainingStore = defineStore('training', () => {
     }
   }
 
+  async function requestCancellation(experimentId: number) {
+    loading.value = true
+    try {
+      const response = await cancelTraining(experimentId)
+      return response.data.status
+    } finally {
+      loading.value = false
+    }
+  }
+
   function clearTraining() {
     currentTraining.value = null
     logs.value = []
@@ -38,6 +52,7 @@ export const useTrainingStore = defineStore('training', () => {
     loading,
     error,
     fetchTrainingStatus,
+    requestCancellation,
     clearTraining,
     addLog,
   }

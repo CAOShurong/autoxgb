@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import type { Experiment } from '@/types'
 import * as api from '@/services/api'
+import { isTrainingActive } from './training'
 
 export const useExperimentsStore = defineStore('experiments', () => {
   const experiments = ref<Experiment[]>([])
@@ -15,7 +16,7 @@ export const useExperimentsStore = defineStore('experiments', () => {
   )
 
   const runningExperiments = computed(() =>
-    experiments.value.filter((e) => e.status === 'running')
+    experiments.value.filter((e) => isTrainingActive(e.status))
   )
 
   async function fetchExperiments() {

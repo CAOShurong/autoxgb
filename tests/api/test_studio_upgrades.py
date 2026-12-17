@@ -10,6 +10,7 @@ from typer.testing import CliRunner
 
 from autoxgb.api.server import create_app
 from autoxgb.cli.main import app
+from tests.api._jobs import wait_for_experiment
 
 runner = CliRunner()
 
@@ -20,6 +21,7 @@ def test_migrate_unversioned_studio_once(tmp_path, monkeypatch):
     db = tmp_path / "autoxgb.db"
     with closing(sqlite3.connect(db)) as conn, conn:
         # v0 had the same four tables, but no version marker.
+        conn.execute("DROP TABLE training_jobs")
         conn.execute("PRAGMA user_version = 0")
         conn.execute(
             "INSERT INTO datasets (name, filename, filepath) VALUES ('d', 'd.csv', ?)",
@@ -36,7 +38,7 @@ def test_migrate_unversioned_studio_once(tmp_path, monkeypatch):
     for _ in range(2):
         create_app(str(tmp_path))
         with closing(sqlite3.connect(db)) as conn:
-            assert conn.execute("PRAGMA user_version").fetchone() == (1,)
+            assert conn.execute("PRAGMA user_version").fetchone() == (2,)
             assert conn.execute("SELECT filepath FROM datasets").fetchone() == ("datasets/d.csv",)
             assert conn.execute("SELECT name, model_path FROM experiments").fetchall() == [
                 ("original", "models/m.pkl")
@@ -72,6 +74,7 @@ def test_restore_at_a_different_path(tmp_path, monkeypatch):
             "/api/experiments",
             json={"dataset_id": upload.json()["id"], "target_column": "target", "n_trials": 1},
         )
+        assert wait_for_experiment(client, run.json()["id"]) == "completed"
         experiment = f"/api/experiments/{run.json()['id']}"
         assert client.get(experiment).json()["status"] == "completed"
         model = f"/api/models/{client.get('/api/models').json()[0]['id']}"

@@ -36,6 +36,19 @@ cd studio-ui/dashboard && npm ci && npm run dev   # UI on http://localhost:3000
 
 ![Saved models](assets/screenshots/studio-models.png)
 
+## Training and cancellation
+
+Studio runs one training job at a time in a local subprocess. The server queues
+additional runs. You can leave the page and return via **Experiments → View training**.
+Use **Cancel training** to stop a queued job or request cancellation of a running
+one. The current trial can take time to finish. Wait for `cancelled` before deleting
+the experiment or dataset. Cancellation does not remove completed models.
+
+Studio records job state in `autoxgb.db`. After a server restart, completed runs
+retain their results. Jobs that lost their worker show `interrupted`, or
+`cancelled` if cancellation was pending. Start a new run to retry an interrupted
+experiment. A restart does not resume trials.
+
 ## API
 
 The UI talks to these endpoints, which you can also script against:
@@ -46,6 +59,8 @@ The UI talks to these endpoints, which you can also script against:
 | `GET` | `/api/datasets` | List datasets |
 | `POST` | `/api/experiments` | Start training (`dataset_id`, `name`, `target_column`, `task`, `n_trials`, `test_size`, optional `timestamp_column`) |
 | `GET` | `/api/experiments/{id}` | Status, progress message, metrics, config (validation, walk-forward), feature importance |
+| `GET` | `/api/train/{id}/status` | Training status, progress, message and metrics |
+| `POST` | `/api/train/{id}/cancel` | Request cancellation and return the current status |
 | `GET` | `/api/experiments/{id}/model-card` | Model card as Markdown |
 | `GET` | `/api/models` | Saved models (`id`, `experimentName`, `task`, `metrics`, `isActive`, `fileSize`, `createdAt`) |
 | `PATCH` | `/api/models/{id}/active` | Body `{"isActive": true}` marks one model active |
@@ -65,7 +80,6 @@ Interactive docs are at `http://127.0.0.1:8000/docs` while the server runs.
 - On loopback (the default `--host 127.0.0.1`) the API also rejects requests whose `Host`
   header is not `localhost`, `127.0.0.1` or `::1`, to block DNS rebinding. Set
   `AUTOXGB_ALLOWED_HOSTS` (comma-separated, or `*` to disable) if you need other names.
-- Training runs in the API process. A restart loses running jobs.
 - The Chat and Pipelines views were removed before the open-source release
   (they called endpoints that were never implemented). For conversational use,
   connect an assistant to the [MCP server](mcp.md).
