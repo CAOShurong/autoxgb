@@ -59,6 +59,7 @@ class ModelCardGenerator:
         self.model_version = model_version
         self.model_type = model_type
         self.task_type = task_type
+        self.development_note: Optional[str] = None
 
         self.training_details: Dict[str, Any] = {}
         self.performance_metrics: Dict[str, Dict[str, float]] = {}
@@ -328,16 +329,29 @@ class ModelCardGenerator:
 {use_cases}
 """
 
+    @property
+    def _validation_sample(self) -> str:
+        return "development slice" if self.development_note else "holdout"
+
     def _generate_training_data(self) -> str:
         """Generate training data section."""
         details = self.training_details
         lines = ["## Training Data\n", f"- **Number of Samples:** {details['n_samples']:,}"]
         if details["n_features"] is not None:
             lines.append(f"- **Number of Features:** {details['n_features']}")
-        lines.append(f"- **Validation Strategy:** {details['validation_strategy']}")
+        strategy = details["validation_strategy"]
         info = details.get("validation_info") or {}
+        if self.development_note:
+            if info.get("time_column"):
+                strategy = strategy.replace(
+                    "an out-of-time holdout", "a development validation slice"
+                )
+            else:
+                strategy = f"Development validation: {strategy}"
+        lines.append(f"- **Validation Strategy:** {strategy}")
         unit = " of observed timestamps" if info.get("split_by") == "period" else ""
-        lines.append(f"- **Test Set Size:** {details['test_size'] * 100:.1f}%{unit}")
+        size_label = "Development validation size" if self.development_note else "Test Set Size"
+        lines.append(f"- **{size_label}:** {details['test_size'] * 100:.1f}%{unit}")
 
         def exclusions(window: Dict[str, Any]) -> str:
             if "excluded_rows" not in window:
@@ -375,7 +389,8 @@ class ModelCardGenerator:
         if info.get("holdout_period"):
             start, end = info["holdout_period"]
             lines.append(
-                f"- **Holdout:** {start} to {end}" + exclusions(info.get("holdout_exclusions", {}))
+                f"- **{self._validation_sample.capitalize()}:** {start} to {end}"
+                + exclusions(info.get("holdout_exclusions", {}))
             )
         purged = info.get("strategy") == "purged_kfold"
         if purged:
@@ -419,12 +434,15 @@ class ModelCardGenerator:
     def _generate_performance(self) -> str:
         """Generate performance section."""
         sections = ["## Performance Metrics\n"]
+        if self.development_note:
+            sections.append(f"{self.development_note}\n")
 
         info = self.training_details.get("validation_info") or {}
         if any("classification_threshold" in m for m in self.performance_metrics.values()):
             sections.append(
                 "Accuracy, precision, recall, F1 and confusion counts use a 0.5 threshold. "
-                "Budget metrics rank the holdout separately. Ties can raise the alert rate.\n"
+                f"Budget metrics rank the {self._validation_sample} separately. "
+                "Ties can raise the alert rate.\n"
             )
         if warning := info.get("alert_budget_warning"):
             sections.append(f"{warning}\n")
@@ -434,13 +452,16 @@ class ModelCardGenerator:
                 f"The cutoff was chosen on the {point['source']} ({point['rows']} rows). "
                 f"Score scale: {point.get('scale', 'raw')}. "
                 f"Target alert rate: {point['budget']:.2%}. "
-                f"Holdout alert rate at that cutoff: {point['holdout_alert_rate']:.2%}.\n"
+                f"{self._validation_sample.capitalize()} alert rate at that cutoff: "
+                f"{point['holdout_alert_rate']:.2%}.\n"
             )
         tuned_on_folds = info.get("strategy") in ("walk_forward", "purged_kfold")
         for dataset, metrics in self.performance_metrics.items():
             title = dataset[:1].upper() + dataset[1:]
             if dataset.lower() in ("validation", "train", "training", "test", "holdout"):
                 title += " Set"
+            if self.development_note and dataset == info.get("holdout_label", "holdout"):
+                title = "Development validation slice"
             sections.append(f"### {title}\n")
             if tuned_on_folds and dataset in ("walk-forward", "purged k-fold"):
                 sections.append(f"{FOLD_TUNING_NOTE}\n")
@@ -460,9 +481,8 @@ class ModelCardGenerator:
 
         return "\n".join(sections)
 
-    @staticmethod
-    def _generate_calibration(info: dict[str, Any]) -> str:
-        lines = ["## Probability calibration (holdout)", ""]
+    def _generate_calibration(self, info: dict[str, Any]) -> str:
+        lines = [f"## Probability calibration ({self._validation_sample})", ""]
         if info["method"]:
             lines.append(
                 f"Fitted {info['method']} on {info['rows']:,} pooled walk-forward predictions. "
@@ -474,8 +494,8 @@ class ModelCardGenerator:
         else:
             lines.append("No calibration was fitted.")
         lines.append(
-            "Lower Brier scores are better. Each table groups the same holdout by its own "
-            "predicted probabilities, highest first. Ties stay together."
+            f"Lower Brier scores are better. Each table groups the same {self._validation_sample} "
+            "by its own predicted probabilities, highest first. Ties stay together."
         )
         for key in ("raw", "calibrated"):
             if key not in info:
@@ -503,10 +523,11 @@ class ModelCardGenerator:
             return f"{value:.1f}%" if percent else f"{value:.4f}"
 
         lines = [
-            "## Score bands (holdout)",
+            f"## Score bands ({self._validation_sample})",
             "",
             f"Highest scores first. Bads are rows with the positive label {self.positive_class!r}. "
-            "Ties stay together. Bands have at least 10 rows unless the entire holdout is smaller.",
+            "Ties stay together. Bands have at least 10 rows unless the entire "
+            f"{self._validation_sample} is smaller.",
             "",
             "| Band | Score range | Count | Bads | Bad rate | Cum. bads | Cum. goods | Band KS |",
             "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",

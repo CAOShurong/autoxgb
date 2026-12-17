@@ -584,10 +584,20 @@ class GovernedExperiment:
                 code="UNKNOWN_MODEL",
                 details={"models": self._model_ids()},
             )
-        card = self.workspace.model_card(model_id, intended_use, limitations)
-        report = self.report()
-        governance = _governance_block(self, model_id, report)
-        markdown = card["markdown"].rstrip() + "\n\n" + _governance_markdown(governance) + "\n"
+        governance = _governance_block(self, model_id, self.report())
+        holdout = governance["holdout"]
+        if holdout is None:
+            note = "No out-of-time holdout was declared."
+        elif holdout["state"] == "sealed":
+            note = "The experiment's out-of-time holdout is sealed."
+        elif holdout["unsealed_for"] == model_id:
+            note = "See [Governance](#governance) for this model's out-of-time holdout results."
+        else:
+            note = "The out-of-time holdout was unsealed for another model, not this one."
+        text = self.workspace._render_model_card(
+            model_id, intended_use, limitations, development_note=note
+        )
+        markdown = text.rstrip() + "\n\n" + _governance_markdown(governance) + "\n"
         cards = self.dir / "cards"
         cards.mkdir(exist_ok=True)
         card_path = cards / f"{model_id}.md"
