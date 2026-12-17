@@ -115,6 +115,7 @@ through the main server is not yet blocked
 | Code | Meaning | Typical next action |
 | --- | --- | --- |
 | `LEAKAGE_DETECTED` | A fit was blocked; `details.findings` lists the errors | Refit with `drop_columns=details.columns_to_drop`, or `acknowledged={column: reason}` |
+| `FIT_FAILED` | Training failed on fit `details.fit`. `error.message` gives the exception type and reason. | The attempt was counted. Check `experiment_report` and correct the cause before retrying. |
 | `HOLDOUT_REQUIRED` | Time-ordered data without an OOT window | Pass `holdout_start` |
 | `HOLDOUT_SEALED` | Evaluation on the holdout before the unseal | Compare on development metrics; unseal once |
 | `HOLDOUT_ALREADY_UNSEALED` | Second unseal | Use the recorded result; start a new experiment with a later window for a fresh test |

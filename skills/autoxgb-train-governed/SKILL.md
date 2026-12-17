@@ -42,10 +42,10 @@ holdout sealed. Your job is to stay inside the experiment and report what it rec
    label horizon in rows when labels overlap (for example a 12-month default flag). `fit` is
    synchronous: start with `n_trials` 5 to 10. If the result is `ok: false`, act on
    `error.code` and `error.next_actions` (for `LEAKAGE_DETECTED`, `details.columns_to_drop`).
-   A bare "Error executing tool fit" is a failed fit: it is still counted. Call
-   `experiment_report`, and tell the user the reason is in the last `fit_failed` line of the
-   experiment's `ledger.jsonl` (issue #143). `monotone_constraints` work only on numeric columns that are
-   not encoded as categories; low-cardinality integer columns may be.
+   For `FIT_FAILED`, read `error.message` for the reason and `error.details.fit` for the fit
+   number. The attempt was counted. Check `experiment_report` against the agreed budget before
+   retrying. `monotone_constraints` work only on numeric columns that are not encoded as
+   categories. Low-cardinality integer columns may be encoded as categories.
 6. **Iterate with a budget.** Agree on a small number of fits (about 3 to 5), each changing one
    thing for a stated reason. Every fit and trial is counted; never start a new experiment to
    reset the count.
