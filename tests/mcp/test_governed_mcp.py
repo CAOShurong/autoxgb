@@ -59,6 +59,12 @@ def test_governed_tools_end_to_end(tmp_path: Path, monkeypatch):
         async with client_for(server) as client:
             tools = await client.list_tools()
             assert TOOLS <= {t.name for t in tools.tools}
+            listing = next(t for t in tools.tools if t.name == "list_governed_experiments")
+            schema = getattr(listing, "output_schema", None) or listing.outputSchema
+            item = schema["properties"]["experiments"]["items"]
+            if "$ref" in item:
+                item = schema["$defs"][item["$ref"].split("/")[-1]]
+            assert {"holdout_state", "fits", "fit_attempts"} <= item["properties"].keys()
 
             async def call(name: str, **args) -> dict:
                 return _payload(await client.call_tool(name, args))
@@ -89,6 +95,11 @@ def test_governed_tools_end_to_end(tmp_path: Path, monkeypatch):
             fit = await call("fit", experiment_id=eid, n_trials=1, n_splits=2, drop_columns=drop)
             assert fit["ok"] and fit["ledger"]["fit_attempts"] == 2
 
+            (sealed,) = (await call("list_governed_experiments"))["experiments"]
+            assert sealed["holdout"] == exp["holdout"]
+            assert sealed["holdout_state"] == "sealed"
+            assert sealed["fits"] == 1 and sealed["fit_attempts"] == 2
+
             card_before = await call("model_card", experiment_id=eid, model_id=fit["model_id"])
             assert "Holdout state: sealed" in card_before["markdown"]
 
@@ -106,6 +117,16 @@ def test_governed_tools_end_to_end(tmp_path: Path, monkeypatch):
 
             listed = await call("list_governed_experiments")
             assert [e["experiment_id"] for e in listed["experiments"]] == [eid]
+            assert listed["experiments"][0] == {**sealed, "holdout_state": "unsealed"}
+
+            plain = await call("start_experiment", path=str(data), target="default")
+            rows = (await call("list_governed_experiments"))["experiments"]
+            assert len(rows) == 2
+            entries = {e["experiment_id"]: e for e in rows}
+            assert entries[eid] == listed["experiments"][0]
+            other = entries[plain["experiment_id"]]
+            assert other["holdout_state"] is None
+            assert other["fits"] == other["fit_attempts"] == 0
 
             unknown = await call("experiment_report", experiment_id="nope")
             assert unknown["error"]["code"] == "UNKNOWN_EXPERIMENT"
@@ -149,8 +170,10 @@ def test_failed_fit_returns_the_recorded_error(tmp_path: Path):
             assert any("counted" in action for action in error["next_actions"])
 
             report = _payload(await client.call_tool("experiment_report", args))
-            assert report["counts"]["fit_attempts"] == 3
-            assert report["counts"]["fits"] == 0
+            listed = _payload(await client.call_tool("list_governed_experiments", {}))
+            (entry,) = listed["experiments"]
+            assert entry["fit_attempts"] == report["counts"]["fit_attempts"] == 3
+            assert entry["fits"] == report["counts"]["fits"] == 0
             assert report["holdout"]["state"] == "sealed"
 
     anyio.run(run)

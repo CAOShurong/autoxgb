@@ -43,13 +43,29 @@ def _experiments_dir(workspace: Workspace) -> Path:
     return workspace.root / "experiments"
 
 
-def list_experiments(workspace: Workspace | None = None) -> list[dict[str, Any]]:
-    """Declarations of all experiments in the workspace, newest first."""
+def _fit_counts(counts: dict[str, int]) -> dict[str, int]:
+    return {
+        "fits": counts.get("fit", 0),
+        "fit_attempts": sum(counts.get(k, 0) for k in ("fit", "fit_failed", "fit_blocked")),
+    }
+
+
+def list_experiments(
+    workspace: Workspace | None = None, *, include_status: bool = False
+) -> list[dict[str, Any]]:
+    """Declarations, newest first, optionally with fit counts and live holdout state."""
     ws = workspace or Workspace()
     root = _experiments_dir(ws)
     out = []
     for path in sorted(root.glob("*/experiment.json"), reverse=True):
-        out.append(json.loads(path.read_text(encoding="utf-8")))
+        spec = json.loads(path.read_text(encoding="utf-8"))
+        if include_status:
+            counts = ExperimentLedger(path.with_name("ledger.jsonl")).counts()
+            state = None
+            if spec.get("holdout"):
+                state = "unsealed" if counts.get("holdout_unsealed") else "sealed"
+            spec.update(holdout_state=state, **_fit_counts(counts))
+        out.append(spec)
     return out
 
 
@@ -500,8 +516,7 @@ class GovernedExperiment:
     def _counts(self) -> dict[str, int]:
         counts = self.ledger.counts()
         return {
-            "fits": counts.get("fit", 0),
-            "fit_attempts": sum(counts.get(k, 0) for k in ("fit", "fit_failed", "fit_blocked")),
+            **_fit_counts(counts),
             "trials": counts.get("trial", 0),
             "leakage_checks": counts.get("leakage_check", 0),
             "holdout_evaluations": counts.get("holdout_unsealed", 0)
